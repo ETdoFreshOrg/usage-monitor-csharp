@@ -2571,8 +2571,10 @@ public partial class UsagePopup : Window
             var fab = Line("Fab");
             AddBadge(fab, fab == extra ? $"Fab↻{resets.FableCount}" : $"↻{resets.FableCount}");
         }
+        // Priority goes on the second bar line; an account with a single bar line (7d only) keeps it
+        // on that line, as Codex does, instead of spending an extra line on it.
         var p = FormatPriority(priority);
-        if (p != null) Add(lines.Count > 2 ? lines[1] : extra, p, PriorityColor);
+        if (p != null) Add(lines.Count > 2 ? lines[1] : first, p, PriorityColor);
         foreach (var slot in lines) slot.IsVisible = slot.Inlines!.Count > 0 || slot != extra;
         ToolTip.SetTip(column, ResetTooltip(resets));
     }

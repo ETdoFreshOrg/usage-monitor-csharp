@@ -307,6 +307,12 @@ lines = PlanLines(old, 9, "7d", "Fab");
 Check(lines["7d"] == "Max 20x ↻2" && lines["Fab"] == "P9", $"Older usage-api fallback wrong: {Show(lines)}");
 lines = PlanLines(split, null, "7d");
 Check(lines["7d"] == "Max 20x ↻1" && lines["extra"] == "Fab↻2", $"Fable reset lost when the Fab row is hidden: {Show(lines)}");
+lines = PlanLines(null, 8, "7d");
+Check(lines["7d"] == "Max 20x P8" && !lines.ContainsKey("extra"), $"Priority not on the lone 7d line: {Show(lines)}");
+lines = PlanLines(split with { FableCount = 0, AvailableCount = 1 }, 5, "7d");
+Check(lines["7d"] == "Max 20x ↻1 P5" && !lines.ContainsKey("extra"), $"Reset and priority not beside the lone 7d bar: {Show(lines)}");
+lines = PlanLines(null, 2, "5h", "7d");
+Check(lines["5h"] == "Max 20x" && lines["7d"] == "P2" && !lines.ContainsKey("extra"), $"Priority not on the 7d line under a 5h row: {Show(lines)}");
 lines = PlanLines(null, null, "7d", "Fab");
 Check(lines["7d"] == "Max 20x" && lines["Fab"] == "" && !lines.ContainsKey("extra"), $"No-reset plan column wrong: {Show(lines)}");
 Check((string?)Call("ResetBadge", split) == "↻1 Fab↻2" && (string?)Call("ResetBadge", old) == "↻2"
