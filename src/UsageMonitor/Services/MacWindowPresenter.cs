@@ -61,6 +61,25 @@ internal static class MacWindowPresenter
         }
     }
 
+    // Makes this (menu-bar accessory) app the active one, so a window it opens from the tray menu gets the
+    // keyboard instead of the app that was in front.
+    public static void ActivateSelf()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+
+        try
+        {
+            var application = SendIntPtr(objc_getClass("NSRunningApplication"), Selector("currentApplication"));
+            if (application != 0)
+                SendByteNUInt(application, Selector("activateWithOptions:"), ActivateIgnoringOtherApps);
+        }
+        catch (Exception ex)
+        {
+            AppLog.WriteLine($"macOS self-activation failed: {ex.Message}");
+        }
+    }
+
     public static bool TryGetPointerPosition(out PixelPoint position)
     {
         position = default;

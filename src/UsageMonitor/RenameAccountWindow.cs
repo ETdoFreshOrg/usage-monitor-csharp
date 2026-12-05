@@ -51,13 +51,21 @@ public sealed class RenameAccountWindow : Window
                 },
             },
         };
+        // Opened from the tray menu, the dialog belongs to an app that is not in front; bring it forward so
+        // typing goes into the name box, and hand the keyboard back to the previous app afterwards.
+        var previousApp = Services.MacWindowPresenter.GetFrontmostApplicationProcessId();
         Opened += (_, _) =>
         {
+            Services.MacWindowPresenter.ActivateSelf();
             Activate();
             _name.Focus();
             _name.SelectAll();
         };
-        Closed += (_, _) => _result.TrySetResult(null);
+        Closed += (_, _) =>
+        {
+            _result.TrySetResult(null);
+            Services.MacWindowPresenter.ActivateApplication(previousApp);
+        };
     }
 
     public Task<string?> Result => _result.Task;
