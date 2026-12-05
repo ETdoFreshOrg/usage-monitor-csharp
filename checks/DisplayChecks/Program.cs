@@ -372,6 +372,112 @@ if (OperatingSystem.IsMacOS())
 }
 Console.WriteLine($"PASS: memory watchdog restart rule and self-sampling ({UsageMonitor.Services.MemoryWatchdog.Format(mem)})");
 
+// Tray menu: Codex and Claude accounts in separate submenus (Antigravity too when usage-api has its quota).
+{
+    var infos = new Dictionary<string, UsageMonitor.Services.AccountInfo>
+    {
+        ["codex"] = new("etdofresh@gmail.com", 1, Id: "id-codex"),
+        ["claude"] = new("etdofreshai@gmail.com", 2, Id: "id-claude"),
+        ["claude4"] = new("etdofresh@gmail.com", 8, Id: "id-claude4"),
+    };
+    var extra = new[]
+    {
+        new UsageMonitor.Services.UsageAccount("codex3", "id-codex3", "etdofreshai@gmail.com", null, null),
+        new UsageMonitor.Services.UsageAccount("claude4", "id-claude4", "etdofresh@gmail.com", null, null),
+        new UsageMonitor.Services.UsageAccount("claude7", "claude7", "claude7", null, null),
+    };
+    var ag = new UsageMonitor.Services.AntigravityBlock("antigravity-personal", null, null, "stale", "manager_snapshot", "Gemini 4 Neon",
+        Array.Empty<UsageMonitor.Services.AntigravityGroup>());
+    var groups = UsagePopup.BuildAccountMenuGroups(infos, extra, ag);
+    Check(string.Join("|", groups.Select(g => g.Title)) == "Codex Accounts|Claude Accounts|Antigravity",
+        $"Menu groups wrong: {string.Join("|", groups.Select(g => g.Title))}");
+    Check(string.Join(",", groups[0].Accounts.Select(a => a.DefaultName)) == "Codex #1,Codex #2,Codex #3", "Codex submenu accounts wrong");
+    Check(string.Join(",", groups[1].Accounts.Select(a => a.DefaultName)) == "Claude,Claude 2,Claude #4,Claude #7", "Claude submenu accounts wrong");
+    Check(groups.SelectMany(g => g.Accounts).All(a => (a.Toggle == null) != (a.VisibilityId == null)), "Every account needs exactly one toggle");
+    Check(string.Join(",", groups[0].Accounts.Select(a => a.NameKey)) == "id-codex,codex2,id-codex3", "Names must be keyed by account id, provider key as fallback");
+    Check(groups[1].Accounts[2].NameKey == "id-claude4" && groups[1].Accounts[3].NameKey == "claude7", "Additional account name keys wrong");
+    Check(groups[2].Accounts.Single().NameKey == "antigravity:antigravity-personal", "Antigravity name key wrong");
+    Check(groups[0].Options.Select(o => o.Key).SequenceEqual(new[] { UsagePopup.ProviderToggle.CodexSpark }), "Codex options wrong");
+    Check(groups[1].Options.Count == 3, "Claude options wrong");
+    // Every toggle appears exactly once: top-level, as an account, or as a submenu option.
+    var placed = UsagePopup.GeneralProviderToggles.Select(t => t.Key)
+        .Concat(groups.SelectMany(g => g.Accounts).Where(a => a.Toggle != null).Select(a => a.Toggle!.Value))
+        .Concat(groups.SelectMany(g => g.Options).Select(o => o.Key)).ToList();
+    Check(placed.Count == placed.Distinct().Count() && placed.ToHashSet().SetEquals(Enum.GetValues<UsagePopup.ProviderToggle>()),
+        "A provider toggle is missing from the menu or listed twice");
+    var noAg = UsagePopup.BuildAccountMenuGroups(infos, extra, null);
+    Check(noAg.Count == 2 && UsagePopup.BuildAccountMenuGroups(null, null, null).Count == 2, "Antigravity submenu shown without data");
+    Check(UsagePopup.AccountMenuLabel(groups[1].Accounts[2], null) == "Claude #4 — etdofresh@gmail.com", "Default menu label wrong");
+    Check(UsagePopup.AccountMenuLabel(groups[1].Accounts[2], "Work") == "Work (Claude #4) — etdofresh@gmail.com", "Renamed menu label wrong");
+    Check(UsagePopup.AccountMenuLabel(groups[1].Accounts[3], null) == "Claude #7", "Key-only account got an email");
+}
+Console.WriteLine("PASS: tray menu groups Codex, Claude and Antigravity accounts");
+
+// Rename: the display name persists in config.json, an empty name restores the default, and ids are untouched.
+{
+    var dir = Directory.CreateTempSubdirectory("usage-monitor-checks-");
+    var previous = Environment.GetEnvironmentVariable("USAGE_MONITOR_CONFIG_DIR");
+    Environment.SetEnvironmentVariable("USAGE_MONITOR_CONFIG_DIR", dir.FullName);
+    try
+    {
+        var config = Config.Load();
+        config.AccountVisibility["id-claude4"] = false;
+        config.SetAccountName("id-claude4", "  Work  ");
+        Check(Config.Load().GetAccountName("id-claude4") == "Work", "Rename did not persist (or was not trimmed)");
+        Check(Config.Load().AccountVisibility["id-claude4"] == false, "Rename lost the account's visibility");
+        Check(Config.Load().GetAccountName("id-claude") == null, "Unrenamed account has a name");
+        Config.Load().SetAccountName("id-claude4", "");
+        var reloaded = Config.Load();
+        Check(reloaded.GetAccountName("id-claude4") == null && !reloaded.AccountNames.ContainsKey("id-claude4"), "Empty name did not restore the default");
+        Check(reloaded.AccountVisibility.ContainsKey("id-claude4"), "Reset name touched the account id");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("USAGE_MONITOR_CONFIG_DIR", previous);
+        dir.Delete(true);
+    }
+}
+Console.WriteLine("PASS: account display names persist and reset to default");
+
+// Renamed accounts show their name in the full title and the compact header.
+{
+    var renamed = new UsageMonitor.Services.AccountInfo("etdofresh@gmail.com", 10, DisplayName: "Work");
+    var t = new TextBlock { FontSize = 10 };
+    Call("SetTitleWithPlan", t, "Claude #4", "Max 20x", null, renamed, now);
+    Check(t.Inlines!.Text == "Work  Max 20x  P10\netdofresh@gmail.com", $"Renamed title wrong: {t.Inlines.Text}");
+    var e = new TextBlock { FontSize = 7 };
+    Call("SetCompactEmail", e, renamed, now);
+    Check(e.Inlines!.Text == "Work · etdofresh", $"Renamed compact header wrong: {e.Inlines.Text}");
+    Call("SetCompactEmail", e, renamed with { Email = null }, now);
+    Check(e.Inlines!.Text == "Work", $"Renamed header without email wrong: {e.Inlines.Text}");
+}
+Console.WriteLine("PASS: renamed accounts show their name in the popup");
+
+// Antigravity: usage-api's native_usage subscription groups; windows without a current reading are listed, not invented.
+{
+    const string json = """
+    {"native_usage":{"antigravity":{"display_name":"Antigravity","model_name":"Gemini 4 Neon","telemetry":"unavailable",
+      "subscription":{"source":"manager_snapshot","account":"antigravity-personal","plan":null,"observed_at":"2026-11-24T14:09:58.690Z","status":"stale",
+        "groups":[{"id":"gemini_models","label":"Gemini Models","windows":[
+            {"period":"five_hour","used_percent":null,"remaining_percent":null,"resets_at":"2026-11-24T19:09:58.000Z","expired":true},
+            {"period":"weekly","used_percent":null,"remaining_percent":null,"resets_at":"2026-11-30T20:22:19.000Z","expired":true}]},
+          {"id":"claude_gpt_models","label":"Claude and GPT Models","windows":[
+            {"period":"five_hour","used_percent":0,"remaining_percent":100,"resets_at":null,"expired":false},
+            {"period":"weekly","used_percent":null,"remaining_percent":40,"resets_at":null,"expired":null}]}]}}}}
+    """;
+    var block = UsageMonitor.Services.UsageApiService.ParseAntigravity(json)!;
+    Check(block.Account == "antigravity-personal" && block.Status == "stale" && block.Groups.Count == 2, "Antigravity block wrong");
+    dynamic agSplit = Call("AntigravityRows", block)!;
+    var rows = (List<(string Name, UsageMonitor.Services.UsageWindow Window)>)agSplit.Item1;
+    var agUnknown = (List<string>)agSplit.Item2;
+    Check(string.Join(",", rows.Select(r => $"{r.Name}={r.Window.UsedPercent}")) == "C+G 5h=0,C+G 7d=60", $"Antigravity rows wrong: {string.Join(",", rows.Select(r => r.Name))}");
+    Check(string.Join(",", agUnknown) == "Gem 5h,Gem 7d", $"Antigravity unknown windows wrong: {string.Join(",", agUnknown)}");
+    Check(UsageMonitor.Services.UsageApiService.ParseAntigravity("""{"native_usage":{"antigravity":{"telemetry":"unavailable"}}}""") == null,
+        "Antigravity without a quota reading should not show");
+    Check(UsageMonitor.Services.UsageApiService.ParseAntigravity("""{"providers":{}}""") == null, "Missing native_usage should not show");
+}
+Console.WriteLine("PASS: Antigravity quota parsed without inventing readings");
+
 if (Environment.GetEnvironmentVariable("USAGE_CHECK_LIVE_URL") is { Length: > 0 } liveUrl)
 {
     using var service = new UsageMonitor.Services.UsageApiService(liveUrl);

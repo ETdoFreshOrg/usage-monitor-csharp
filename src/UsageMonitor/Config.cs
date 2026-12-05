@@ -13,6 +13,9 @@ public class Config
 
     private static string GetConfigDirectory()
     {
+        // Lets the checks (or a second, throwaway profile) use their own config.json.
+        var overrideDir = Environment.GetEnvironmentVariable("USAGE_MONITOR_CONFIG_DIR");
+        if (!string.IsNullOrWhiteSpace(overrideDir)) return overrideDir;
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         if (string.IsNullOrEmpty(appData))
         {
@@ -77,11 +80,16 @@ public class Config
     public bool ShowGate { get; set; } = true;
     public bool ShowZai { get; set; } = true;
     public bool ShowZaiRequests { get; set; } = true;
+    public bool ShowAntigravity { get; set; } = true;
 
     // Per-drive visibility, keyed by the drive root/mount path. Missing entries
     // default to visible so newly attached fixed drives appear automatically.
     public Dictionary<string, bool> DriveVisibility { get; set; } = new();
     public Dictionary<string, bool> AccountVisibility { get; set; } = new();
+    // Display names set from the tray menu's Rename, keyed by the account's usage-api id (the provider key,
+    // e.g. "claude", only when usage-api sent no id). Only what the monitor shows changes; ids and keys never
+    // do. No entry (or an empty name) means the default name.
+    public Dictionary<string, string> AccountNames { get; set; } = new();
 
     // Path to the local git checkout used for auto-update. null disables update checks.
     public string? RepoPath { get; set; }
@@ -156,6 +164,7 @@ public class Config
         ApplyFlagEnv(config, "USAGE_MONITOR_SHOW_GATE", nameof(ShowGate), v => config.ShowGate = v);
         ApplyFlagEnv(config, "USAGE_MONITOR_SHOW_ZAI", nameof(ShowZai), v => config.ShowZai = v);
         ApplyFlagEnv(config, "USAGE_MONITOR_SHOW_ZAI_REQUESTS", nameof(ShowZaiRequests), v => config.ShowZaiRequests = v);
+        ApplyFlagEnv(config, "USAGE_MONITOR_SHOW_ANTIGRAVITY", nameof(ShowAntigravity), v => config.ShowAntigravity = v);
     }
 
     private static void ApplyFlagEnv(Config config, string envVar, string propertyName, Action<bool> set)
@@ -228,6 +237,20 @@ public class Config
     {
         DriveVisibility ??= new Dictionary<string, bool>();
         DriveVisibility[driveKey] = visible;
+        Save();
+    }
+
+    // The custom display name for an account, or null for its default name.
+    public string? GetAccountName(string key) =>
+        AccountNames != null && AccountNames.TryGetValue(key, out var name) && !string.IsNullOrWhiteSpace(name) ? name : null;
+
+    // Saves a display name; null, empty or whitespace removes it so the default name returns.
+    public void SetAccountName(string key, string? name)
+    {
+        AccountNames ??= new Dictionary<string, string>();
+        var trimmed = name?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) AccountNames.Remove(key);
+        else AccountNames[key] = trimmed;
         Save();
     }
 

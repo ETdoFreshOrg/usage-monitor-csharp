@@ -44,7 +44,16 @@ public record UsageAccount(string Key, string Id, string Name, ClaudeBlock? Clau
 // Expiry is set when the subscription ends instead of renewing (null while it renews).
 public record AccountInfo(string? Email, double? Priority, DateTimeOffset? FetchedAt = null,
     string? DataSource = null, string? Staleness = null, bool Blocked = false, DateTimeOffset? AvailableAt = null,
-    Renewal? Renewal = null, Expiry? Expiry = null);
+    Renewal? Renewal = null, Expiry? Expiry = null, string? Id = null, string? DisplayName = null);
+
+// usage-api's native_usage.antigravity: one shared Antigravity subscription (no per-account email), its quota
+// split into groups (Gemini models; Claude and GPT models), each with 5-hour and weekly windows. UsedPercent is
+// null when usage-api has no current reading for a window (a passed reset clears the old one); Expired says the
+// window's reset has passed since it was observed. Status is usage-api's "fresh" | "stale".
+public record AntigravityWindow(string Period, double? UsedPercent, DateTimeOffset? ResetsAt, bool Expired, string? Status);
+public record AntigravityGroup(string Id, string Label, IReadOnlyList<AntigravityWindow> Windows);
+public record AntigravityBlock(string Account, string? Plan, DateTimeOffset? ObservedAt, string? Status, string? Source,
+    string? ModelName, IReadOnlyList<AntigravityGroup> Groups);
 
 // usage-api's `renewal`: a calendar date in America/Chicago plus its day count, cycle and source.
 public record Renewal(DateOnly RenewsAt, string? BillingCycle, int? DaysUntil, string? Source);
@@ -73,7 +82,9 @@ public record UsageApiStatus(
     // footer read "Updated 30h ago"; the footer names them instead.
     IReadOnlyList<string>? StaleProviders = null,
     // Identity of every Claude/Codex account keyed like the providers ("claude", "codex2", ...).
-    IReadOnlyDictionary<string, AccountInfo>? Accounts = null
+    IReadOnlyDictionary<string, AccountInfo>? Accounts = null,
+    // Antigravity subscription quota from native_usage; null when usage-api has no quota reading for it.
+    AntigravityBlock? Antigravity = null
 );
 
 public class UsageApiService : IDisposable
@@ -150,7 +161,8 @@ public class UsageApiService : IDisposable
                 worst,
                 ParseAdditionalAccounts(providers),
                 stale,
-                ParseAccountInfo(providers)
+                ParseAccountInfo(providers),
+                ParseAntigravity(root)
             );
         }
         catch (Exception ex)
@@ -172,9 +184,65 @@ public class UsageApiService : IDisposable
                 || !entry.Value.TryGetProperty("account", out var a) || a.ValueKind != JsonValueKind.Object) continue;
             info[entry.Name] = new AccountInfo(ReadString(a, "name"), ReadDouble(a, "priority"),
                 ReadDateTimeOffset(entry.Value, "fetchedAt"), ReadString(entry.Value, "dataSource"),
-                ReadString(entry.Value, "staleness"), Renewal: ParseRenewal(entry.Value), Expiry: ParseExpiry(entry.Value));
+                ReadString(entry.Value, "staleness"), Renewal: ParseRenewal(entry.Value), Expiry: ParseExpiry(entry.Value),
+                Id: ReadString(a, "id"));
         }
         return info;
+    }
+
+    public static AntigravityBlock? ParseAntigravity(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return ParseAntigravity(doc.RootElement);
+    }
+
+    // native_usage.antigravity carries either `subscription` (groups of windows, read from CPA Manager's stored
+    // observations or a screenshot transcription) or the older single-group `quota`. With neither, usage-api only
+    // knows the model's name ("telemetry: unavailable"), so there is nothing to show and this returns null.
+    private static AntigravityBlock? ParseAntigravity(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("native_usage", out var native)
+            || native.ValueKind != JsonValueKind.Object || !native.TryGetProperty("antigravity", out var ag)
+            || ag.ValueKind != JsonValueKind.Object) return null;
+        var model = ReadString(ag, "model_name");
+        static AntigravityWindow Window(JsonElement w, string period)
+        {
+            var used = ReadDouble(w, "used_percent")
+                ?? (ReadDouble(w, "remaining_percent") is { } left ? 100 - left : null);
+            return new AntigravityWindow(ReadString(w, "period") ?? period, used, ReadDateTimeOffset(w, "resets_at"),
+                ReadBool(w, "expired") == true, ReadString(w, "status"));
+        }
+        if (ag.TryGetProperty("subscription", out var sub) && sub.ValueKind == JsonValueKind.Object)
+        {
+            var groups = new List<AntigravityGroup>();
+            if (sub.TryGetProperty("groups", out var gs) && gs.ValueKind == JsonValueKind.Array)
+                foreach (var g in gs.EnumerateArray())
+                {
+                    if (g.ValueKind != JsonValueKind.Object) continue;
+                    var windows = new List<AntigravityWindow>();
+                    if (g.TryGetProperty("windows", out var ws) && ws.ValueKind == JsonValueKind.Array)
+                        foreach (var w in ws.EnumerateArray())
+                            if (w.ValueKind == JsonValueKind.Object) windows.Add(Window(w, "?"));
+                    var id = ReadString(g, "id") ?? "group";
+                    groups.Add(new AntigravityGroup(id, ReadString(g, "label") ?? id, windows));
+                }
+            if (groups.Count == 0) return null;
+            return new AntigravityBlock(ReadString(sub, "account") ?? "antigravity", ReadString(sub, "plan"),
+                ReadDateTimeOffset(sub, "observed_at"), ReadString(sub, "status"), ReadString(sub, "source"), model, groups);
+        }
+        if (ag.TryGetProperty("quota", out var quota) && quota.ValueKind == JsonValueKind.Object)
+        {
+            var windows = new List<AntigravityWindow>();
+            if (quota.TryGetProperty("windows", out var ws) && ws.ValueKind == JsonValueKind.Array)
+                foreach (var w in ws.EnumerateArray())
+                    if (w.ValueKind == JsonValueKind.Object) windows.Add(Window(w, "?"));
+            if (windows.Count == 0) return null;
+            var label = ReadString(quota, "group") ?? "Quota";
+            return new AntigravityBlock(ReadString(quota, "account") ?? "antigravity", null, ReadDateTimeOffset(quota, "observed_at"),
+                ReadString(quota, "status"), ReadString(quota, "source"), model,
+                new[] { new AntigravityGroup(label.Contains("Gemini", StringComparison.OrdinalIgnoreCase) ? "gemini_models" : "quota", label, windows) });
+        }
+        return null;
     }
 
     private static Expiry? ParseExpiry(JsonElement entry)

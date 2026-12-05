@@ -23,8 +23,8 @@ public partial class UsagePopup
     private void ApplyAdditionalAccounts(IReadOnlyList<UsageAccount>? accounts)
     {
         accounts ??= Array.Empty<UsageAccount>();
-        var changed = !_additionalAccounts.Select(a => (a.Id, a.Name)).SequenceEqual(accounts.Select(a => (a.Id, a.Name)));
         _additionalAccounts = accounts;
+        var changed = MenuSignatureChanged();
         // Rebuilding tears down and recreates every account card (controls, text layouts,
         // tooltips, cursors) on each poll. Only do it when what the cards show has changed.
         var renderKey = AccountsRenderKey(accounts, DateTimeOffset.Now);
@@ -79,7 +79,8 @@ public partial class UsagePopup
             // usage-api falls back to the key ("claude3") when it has no account name; that is not an email.
             var email = AccountEmail(account);
             var info = WithAvailability(AccountInfoFor(account.Key) is { } known ? known with { Email = email }
-                : new AccountInfo(email, account.Priority, account.FetchedAt, null, account.Staleness),
+                : new AccountInfo(email, account.Priority, account.FetchedAt, null, account.Staleness,
+                    DisplayName: _config.GetAccountName(account.Id)),
                 AccountWideWindows(account.Codex, account.Claude));
             SetTitleWithPlan(title, (codex ? "Codex #" : "Claude #") + number, plan, resets, info);
             ToolTip.SetTip(title, string.Join("\n", new[] { account.Name, AvailabilityTooltip(info), ExpiryTooltip(info.Expiry), RenewalTooltip(info.Renewal), ResetTooltip(resets), DataAgeTooltip(info) }.Where(t => t != null)));
@@ -159,6 +160,8 @@ public partial class UsagePopup
             AdditionalAccountsFull.Children.Add(new Border { Child = full, Background = Brush.Parse("#222222"),
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(8) });
         }
+        if (_lastStatus?.Antigravity is { } antigravity && _config.ShowAntigravity)
+            AddAntigravity(antigravity, DateTimeOffset.Now);
         if (AdditionalAccountsFull.Parent is Control fullHost) fullHost.IsVisible = AdditionalAccountsFull.Children.Count > 0;
         OrderCompactAccounts();
         if (changed) AccountsChanged?.Invoke();
@@ -175,6 +178,9 @@ public partial class UsagePopup
             Accounts = accounts,
             Info = accounts.Select(a => AccountInfoFor(a.Key)),
             Visible = accounts.Select(a => IsAccountVisible(a.Id)),
+            _lastStatus?.Antigravity,
+            _config.ShowAntigravity,
+            _config.AccountNames,
             _config.ShowCodexSpark,
             _config.ShowClaudeFable,
             _config.ShowClaudeDesign,
@@ -194,7 +200,8 @@ public partial class UsagePopup
         bool Blocked, DateTimeOffset? AvailableAt);
 
     private static int ProviderRank(string key) =>
-        key.StartsWith("codex", StringComparison.Ordinal) ? 0 : key.StartsWith("claude", StringComparison.Ordinal) ? 1 : 2;
+        key.StartsWith("codex", StringComparison.Ordinal) ? 0 : key.StartsWith("claude", StringComparison.Ordinal) ? 1
+        : key.StartsWith("antigravity", StringComparison.Ordinal) ? 3 : 2;
 
     // Provider (Codex, Claude, Z.ai). Within a provider, live accounts come first, by CPA priority highest
     // first (CPA routes to it first), unset priority last. Used-up accounts follow, soonest usable again
@@ -215,9 +222,9 @@ public partial class UsagePopup
         return new(ProviderRank(key), info?.Priority, info?.Email, seq, availability.Blocked, availability.AvailableAt);
     }
 
-    private TextBlock?[] _groupLabels = new TextBlock?[3];
+    private TextBlock?[] _groupLabels = new TextBlock?[4];
     private static readonly (string Text, string Color)[] GroupLabelStyle =
-        { ("Codex", "#8BC34A"), ("Claude", "#FF8A65"), ("Z.ai", "#BA68C8") };
+        { ("Codex", "#8BC34A"), ("Claude", "#FF8A65"), ("Z.ai", "#BA68C8"), ("Antigravity", "#7BAAF7") };
 
     /// Puts every compact account block in provider order, each provider under a small label.
     private void OrderCompactAccounts()
@@ -245,6 +252,105 @@ public partial class UsagePopup
         if (AccountsCompact.Children.SequenceEqual(desired)) return;
         AccountsCompact.Children.Clear();
         AccountsCompact.Children.AddRange(desired);
+    }
+
+    private static readonly Color AntigravityAccentColor = Color.Parse("#7BAAF7");
+
+    // Short row names: "Gem 5h" (Gemini models), "C+G 7d" (Claude and GPT models).
+    internal static string AntigravityRowName(string groupId, string groupLabel, string period)
+    {
+        var group = groupId switch
+        {
+            "gemini_models" => "Gem",
+            "claude_gpt_models" => "C+G",
+            _ => groupLabel.Length <= 3 ? groupLabel : groupLabel[..3],
+        };
+        var window = period switch { "five_hour" => "5h", "weekly" or "seven_day" => "7d", _ => period };
+        return group + " " + window;
+    }
+
+    // Splits Antigravity's windows into rows with a current reading and the names of those without one
+    // (usage-api clears a window's reading once its reset has passed, and never makes one up).
+    internal static (List<(string Name, UsageWindow Window)> Rows, List<string> Unknown) AntigravityRows(AntigravityBlock block)
+    {
+        var rows = new List<(string, UsageWindow)>();
+        var unknown = new List<string>();
+        foreach (var group in block.Groups)
+            foreach (var w in group.Windows)
+            {
+                var name = AntigravityRowName(group.Id, group.Label, w.Period);
+                if (w.UsedPercent is { } used && !w.Expired) rows.Add((name, new UsageWindow(used, null, null, w.ResetsAt)));
+                else unknown.Add(name);
+            }
+        return (rows, unknown);
+    }
+
+    // The Antigravity subscription as one more account block, in both views, after the other providers.
+    private void AddAntigravity(AntigravityBlock block, DateTimeOffset now)
+    {
+        var (rows, unknown) = AntigravityRows(block);
+        var stale = block.Status == "stale";
+        var exhausted = !stale && rows.Any(r => r.Window.UsedPercent >= 100);
+        var color = stale ? StaleColor : exhausted ? ExhaustedColor : AntigravityAccentColor;
+        var info = new AccountInfo(null, null, block.ObservedAt, null, block.Status,
+            DisplayName: _config.GetAccountName(AntigravityNameKey(block)));
+        var full = new StackPanel { Spacing = 3 };
+        var title = new TextBlock { FontSize = 10, Foreground = new SolidColorBrush(color) };
+        SetTitleWithPlan(title, "Antigravity", block.Plan, null, info, now);
+        var source = block.Source switch
+        {
+            "manager_snapshot" => "CPA Manager's stored quota reading",
+            "antigravity_screenshot" => "a reading transcribed from a screenshot",
+            "antigravity_manual" => "a manually supplied reading",
+            _ => "usage-api",
+        };
+        ToolTip.SetTip(title, string.Join("\n", new[] { block.ModelName is { } m ? "Model: " + m : null,
+            "Numbers from " + source, block.ObservedAt is { } at ? "Observed " + FormatFetchedAt(at) : null }.Where(t => t != null)));
+        full.Children.Add(title);
+        var compact = new DockPanel { LastChildFill = true };
+        var divider = new Border { Height = 1, Background = Brush.Parse("#2A2A2A"), Margin = new Thickness(0, 1, 0, 3) };
+        DockPanel.SetDock(divider, Dock.Top);
+        compact.Children.Add(divider);
+        if (!string.IsNullOrWhiteSpace(info.DisplayName))
+        {
+            var header = new TextBlock { FontSize = 7, Foreground = new SolidColorBrush(EmailColor),
+                TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 1), Text = info.DisplayName };
+            DockPanel.SetDock(header, Dock.Top);
+            compact.Children.Add(header);
+        }
+        var list = new StackPanel { Spacing = 1 };
+        compact.Children.Add(list);
+        foreach (var (name, window) in rows)
+        {
+            list.Children.Add(AccountUsageRow("AG " + name, window, color));
+            full.Children.Add(AccountUsageRow(name, window, color));
+        }
+        if (unknown.Count > 0)
+        {
+            var text = "No current reading: " + string.Join(", ", unknown);
+            const string tip = "usage-api has no unexpired reading for these windows. A passed reset clears the old one.";
+            var compactNote = new TextBlock { Text = "AG " + text, FontSize = 8, Foreground = new SolidColorBrush(StaleColor), TextWrapping = TextWrapping.Wrap };
+            var fullNote = new TextBlock { Text = text, FontSize = 8, Foreground = new SolidColorBrush(StaleColor), TextWrapping = TextWrapping.Wrap };
+            ToolTip.SetTip(compactNote, tip);
+            ToolTip.SetTip(fullNote, tip);
+            list.Children.Add(compactNote);
+            full.Children.Add(fullNote);
+        }
+        if (stale)
+        {
+            var note = "Stale since " + FormatFetchedAt(block.ObservedAt);
+            const string tip = "usage-api's latest Antigravity reading is older than 30 minutes";
+            var compactNote = new TextBlock { Text = "AG " + note, FontSize = 8, Foreground = new SolidColorBrush(StaleNoteColor) };
+            var fullNote = new TextBlock { Text = note, FontSize = 8, Foreground = new SolidColorBrush(StaleNoteColor), TextWrapping = TextWrapping.Wrap };
+            ToolTip.SetTip(compactNote, tip);
+            ToolTip.SetTip(fullNote, tip);
+            list.Children.Add(compactNote);
+            full.Children.Add(fullNote);
+        }
+        _extraCompactKeys[compact] = new AccountSortKey(3, null, null, 1000, false, null);
+        AccountsCompact.Children.Add(compact);
+        AdditionalAccountsFull.Children.Add(new Border { Child = full, Background = Brush.Parse("#222222"),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(8) });
     }
 
     private static readonly Color StaleColor = Color.Parse("#777777");

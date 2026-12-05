@@ -157,7 +157,7 @@ public partial class UsagePopup : Window
     private IReadOnlyList<GateRequest>? _lastGate;
 
     // Provider visibility toggles surfaced (in this order) in the tray "Providers" menu.
-    public enum ProviderToggle { OpenAi, OpenRouter, Jev, Gate, Codex, Codex2, CodexSpark, Claude, Claude2, ClaudeDesign, ClaudeFable, Claude2Design, Zai, ZaiRequests }
+    public enum ProviderToggle { OpenAi, OpenRouter, Jev, Gate, Codex, Codex2, CodexSpark, Claude, Claude2, ClaudeDesign, ClaudeFable, Claude2Design, Zai, ZaiRequests, Antigravity }
 
     public static readonly IReadOnlyList<(ProviderToggle Key, string Label)> ProviderToggles = new[]
     {
@@ -175,6 +175,7 @@ public partial class UsagePopup : Window
         (ProviderToggle.Claude2Design, "Claude2 Design"),
         (ProviderToggle.Zai, "Z.ai Token Usage"),
         (ProviderToggle.ZaiRequests, "Z.ai Web/MCP Requests"),
+        (ProviderToggle.Antigravity, "Antigravity"),
     };
 
     public UsagePopup()
@@ -1204,6 +1205,7 @@ public partial class UsagePopup : Window
         ProviderToggle.Claude2Design => _config.ShowClaude2Design,
         ProviderToggle.Zai => _config.ShowZai,
         ProviderToggle.ZaiRequests => _config.ShowZaiRequests,
+        ProviderToggle.Antigravity => _config.ShowAntigravity,
         _ => true,
     };
 
@@ -1225,6 +1227,7 @@ public partial class UsagePopup : Window
             case ProviderToggle.Claude2Design: _config.ShowClaude2Design = visible; break;
             case ProviderToggle.Zai: _config.ShowZai = visible; break;
             case ProviderToggle.ZaiRequests: _config.ShowZaiRequests = visible; break;
+            case ProviderToggle.Antigravity: _config.ShowAntigravity = visible; break;
         }
         _config.Save();
         ReapplyProviderVisibility();
@@ -2231,7 +2234,8 @@ public partial class UsagePopup : Window
         AccountInfo? account = null, DateTimeOffset? now = null)
     {
         tb.Inlines!.Clear();
-        tb.Inlines.Add(new Run(title));
+        // A name set with the tray menu's Rename replaces the default title.
+        tb.Inlines.Add(new Run(string.IsNullOrWhiteSpace(account?.DisplayName) ? title : account.DisplayName));
         var label = FormatPlan(plan);
         if (label != null)
             tb.Inlines.Add(new Run($"  {label}")
@@ -2437,6 +2441,7 @@ public partial class UsagePopup : Window
     private AccountInfo? AccountInfoFor(string key)
     {
         if (_lastStatus?.Accounts is not { } accounts || !accounts.TryGetValue(key, out var info)) return null;
+        info = info with { DisplayName = _config.GetAccountName(info.Id ?? key) };
         return FixedAccountWindows(key) is { } windows ? WithAvailability(info, windows) : info;
     }
 
@@ -2466,7 +2471,9 @@ public partial class UsagePopup : Window
     private static void SetCompactEmail(TextBlock tb, AccountInfo? account, DateTimeOffset? now = null)
     {
         tb.Inlines!.Clear();
-        AddAccountLine(tb.Inlines, ShortEmail(account?.Email), account, tb.FontSize, now ?? DateTimeOffset.Now);
+        // A renamed account leads its compact header with the new name, ahead of the email.
+        var who = string.Join(" · ", new[] { account?.DisplayName, ShortEmail(account?.Email) }.Where(t => !string.IsNullOrWhiteSpace(t)));
+        AddAccountLine(tb.Inlines, who.Length > 0 ? who : null, account, tb.FontSize, now ?? DateTimeOffset.Now);
         tb.IsVisible = tb.Inlines.Count > 0;
         var tips = new[] { string.IsNullOrWhiteSpace(account?.Email) ? null : account.Email, AvailabilityTooltip(account),
                 ExpiryTooltip(account?.Expiry), RenewalTooltip(account?.Renewal), DataAgeTooltip(account, now) }

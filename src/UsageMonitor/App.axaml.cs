@@ -127,7 +127,7 @@ public partial class App : Application
             // The popup owns the config; these items just read/flip its state and the popup
             // re-renders live. Checkmarks reflect the persisted per-provider flags.
             trayMenu.Items.Add(new NativeMenuItem("Providers") { IsEnabled = false });
-            foreach (var (key, label) in UsagePopup.ProviderToggles)
+            foreach (var (key, label) in UsagePopup.GeneralProviderToggles)
             {
                 var toggleKey = key;
                 var providerItem = new NativeMenuItem(label)
@@ -144,27 +144,85 @@ public partial class App : Application
                 trayMenu.Items.Add(providerItem);
             }
 
-            var accountsMenu = new NativeMenu();
-            var accountsItem = new NativeMenuItem("Additional Accounts") { Menu = accountsMenu, IsVisible = false };
-            trayMenu.Items.Add(accountsItem);
+            // Accounts, one submenu per provider (Codex, Claude, Antigravity): each account's show/hide
+            // toggle, the provider's bar options, and a Rename submenu. Rebuilt when usage-api's account
+            // list changes or an account is renamed.
+            var groupItems = new Dictionary<string, NativeMenuItem>();
+            var firstGroupIndex = trayMenu.Items.Count;
             void RefreshAccountsMenu()
             {
-                accountsMenu.Items.Clear();
-                accountsItem.IsVisible = _popup.AdditionalAccountToggles.Count > 0;
-                foreach (var account in _popup.AdditionalAccountToggles)
+                var groups = _popup.AccountMenuGroups;
+                foreach (var stale in groupItems.Keys.Except(groups.Select(g => g.Title)).ToList())
                 {
-                    var item = new NativeMenuItem($"{account.Key} ({account.Name})")
+                    trayMenu.Items.Remove(groupItems[stale]);
+                    groupItems.Remove(stale);
+                }
+                var index = firstGroupIndex;
+                foreach (var group in groups)
+                {
+                    if (!groupItems.TryGetValue(group.Title, out var groupItem))
+                    {
+                        groupItem = new NativeMenuItem(group.Title) { Menu = new NativeMenu() };
+                        groupItems[group.Title] = groupItem;
+                        trayMenu.Items.Insert(index, groupItem);
+                    }
+                    index++;
+                    FillAccountGroup(groupItem.Menu!, group);
+                }
+            }
+            void FillAccountGroup(NativeMenu menu, AccountMenuGroup group)
+            {
+                menu.Items.Clear();
+                foreach (var entry in group.Accounts)
+                {
+                    var account = entry;
+                    var item = new NativeMenuItem(_popup.AccountMenuLabel(account))
                     {
                         ToggleType = NativeMenuItemToggleType.CheckBox,
-                        IsChecked = _popup.IsAccountVisible(account.Id),
+                        IsChecked = _popup.IsAccountEntryVisible(account),
                     };
                     item.Click += (_, _) => Dispatcher.UIThread.Post(() =>
                     {
-                        _popup.SetAccountVisible(account.Id, !_popup.IsAccountVisible(account.Id));
-                        item.IsChecked = _popup.IsAccountVisible(account.Id);
+                        _popup.SetAccountEntryVisible(account, !_popup.IsAccountEntryVisible(account));
+                        item.IsChecked = _popup.IsAccountEntryVisible(account);
                     });
-                    accountsMenu.Items.Add(item);
+                    menu.Items.Add(item);
                 }
+                if (group.Options.Count > 0)
+                {
+                    menu.Items.Add(new NativeMenuItemSeparator());
+                    foreach (var (key, label) in group.Options)
+                    {
+                        var toggleKey = key;
+                        var option = new NativeMenuItem(label)
+                        {
+                            ToggleType = NativeMenuItemToggleType.CheckBox,
+                            IsChecked = _popup.IsProviderVisible(toggleKey),
+                        };
+                        option.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+                        {
+                            _popup.SetProviderVisible(toggleKey, !_popup.IsProviderVisible(toggleKey));
+                            option.IsChecked = _popup.IsProviderVisible(toggleKey);
+                        });
+                        menu.Items.Add(option);
+                    }
+                }
+                menu.Items.Add(new NativeMenuItemSeparator());
+                var renameMenu = new NativeMenu();
+                foreach (var entry in group.Accounts)
+                {
+                    var account = entry;
+                    var rename = new NativeMenuItem(_popup.AccountMenuLabel(account) + "…");
+                    rename.Click += (_, _) => Dispatcher.UIThread.Post(async () =>
+                    {
+                        var dialog = new RenameAccountWindow(account.DefaultName, account.Email, _popup.GetAccountName(account.NameKey));
+                        dialog.Show();
+                        if (await dialog.Result is { } name)
+                            _popup.SetAccountName(account.NameKey, name);
+                    });
+                    renameMenu.Items.Add(rename);
+                }
+                menu.Items.Add(new NativeMenuItem("Rename") { Menu = renameMenu });
             }
             _popup.AccountsChanged += RefreshAccountsMenu;
             RefreshAccountsMenu();
