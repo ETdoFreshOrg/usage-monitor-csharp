@@ -66,7 +66,7 @@ public partial class UsagePopup
                 if (_config.ShowClaudeFable && cc.SevenDayFable != null) windows.Add(("Fab", cc.SevenDayFable));
                 if (_config.ShowClaudeDesign && cc.SevenDayDesign != null) windows.Add(("Des", cc.SevenDayDesign));
             }
-            if (windows.Count == 0) continue;
+            if (windows.Count == 0 && AccountInfoFor(account.Key)?.ManualResets == null) continue;
             // usage-api keeps serving an account's last good numbers when its fetches fail;
             // grey those out and say how old they are instead of passing them off as live.
             var stale = account.Staleness == "stale";
@@ -83,7 +83,7 @@ public partial class UsagePopup
                     DisplayName: _config.GetAccountName(account.Id)),
                 AccountWideWindows(account.Codex, account.Claude));
             SetTitleWithPlan(title, (codex ? "Codex #" : "Claude #") + number, plan, resets, info);
-            ToolTip.SetTip(title, string.Join("\n", new[] { account.Name, AvailabilityTooltip(info), ExpiryTooltip(info.Expiry), RenewalTooltip(info.Renewal), ResetTooltip(resets), DataAgeTooltip(info) }.Where(t => t != null)));
+            ToolTip.SetTip(title, string.Join("\n", new[] { account.Name, AvailabilityTooltip(info), ExpiryTooltip(info.Expiry), RenewalTooltip(info.Renewal), ResetTooltip(resets, info.ManualResets), DataAgeTooltip(info) }.Where(t => t != null)));
             full.Children.Add(title);
             MakeLink(title, codex ? _config.CodexUsageUrl : _config.ClaudeUsageUrl);
             var compact = new DockPanel { LastChildFill = true };
@@ -103,7 +103,7 @@ public partial class UsagePopup
             {
                 planText = new TextBlock { Width = 58, FontSize = 8, TextAlignment = TextAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(6, 0, 0, 0), Foreground = Brush.Parse("#888888") };
-                SetCompactPlan(planText, plan, resets, account.Priority);
+                SetCompactPlan(planText, plan, resets, account.Priority, info.ManualResets);
                 planColumn = planText;
             }
             else planColumn = planSlots = new StackPanel { Width = 58, Spacing = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(6, 0, 0, 0) };
@@ -123,7 +123,7 @@ public partial class UsagePopup
             if (planSlots != null)
             {
                 EnsurePlanSlots(planSlots, rowControls.ToArray());
-                SetClaudeCompactPlan(planSlots, plan, resets, account.Priority, rowControls.Select(r => r.Kind).ToArray());
+                SetClaudeCompactPlan(planSlots, plan, resets, account.Priority, rowControls.Select(r => r.Kind).ToArray(), info.ManualResets);
             }
             WireCompactRowLinks(rows, codex ? _config.CodexUsageUrl : _config.ClaudeUsageUrl);
             if (stale)

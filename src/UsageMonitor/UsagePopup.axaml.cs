@@ -1445,7 +1445,7 @@ public partial class UsagePopup : Window
         _codexPlan = c?.PlanType;
         _codexResets = c?.Resets;
         var codexAccount = AccountInfoFor("codex");
-        SetCompactPlan(CodexCompactPlan, _codexPlan, _codexResets, codexAccount?.Priority);
+        SetCompactPlan(CodexCompactPlan, _codexPlan, _codexResets, codexAccount?.Priority, codexAccount?.ManualResets);
         SetCompactEmail(CodexCompactEmail, codexAccount);
         var show = c != null && _config.ShowCodex;
         CodexSection.IsVisible = show;
@@ -1553,7 +1553,7 @@ public partial class UsagePopup : Window
         var codex2Account = AccountInfoFor("codex2");
         SetTitleWithPlan(CodexTitleText, show ? "Codex #1" : "Codex", _codexPlan, _codexResets, AccountInfoFor("codex"));
         SetTitleWithPlan(Codex2TitleText, "Codex #2", c?.PlanType, c?.Resets, codex2Account);
-        SetCompactPlan(Codex2CompactPlan, c?.PlanType, c?.Resets, codex2Account?.Priority);
+        SetCompactPlan(Codex2CompactPlan, c?.PlanType, c?.Resets, codex2Account?.Priority, codex2Account?.ManualResets);
         SetCompactEmail(Codex2CompactEmail, codex2Account);
         CodexCompactFiveHourLabelText.Text = show ? "Codex1 5h" : "Codex 5h";
         CodexCompactOneDayLabelText.Text = show ? "Codex1 24h" : "Codex 24h";
@@ -1695,7 +1695,7 @@ public partial class UsagePopup : Window
         EnsurePlanSlots(ClaudeCompactPlan, ("5h", ClaudeCompact5hRow), ("7d", ClaudeCompact7dRow),
             ("Des", ClaudeCompactDesignRow), ("Fab", ClaudeCompactFableRow));
         SetClaudeCompactPlan(ClaudeCompactPlan, c.SubscriptionType, c.Resets, claudeAccount?.Priority,
-            ClaudeRowKinds(c.FiveHour != null, showDesign, showFable));
+            ClaudeRowKinds(c.FiveHour != null, showDesign, showFable), claudeAccount?.ManualResets);
 
         var range = (c.FiveHour != null ? $"5h: in {FormatResetCountdown(c.FiveHour.ResetsAt)} • " : "")
             + $"7d: {FormatResetDate(c.SevenDay.ResetsAt)}";
@@ -1792,7 +1792,7 @@ public partial class UsagePopup : Window
         EnsurePlanSlots(Claude2CompactPlan, ("5h", Claude2Compact5hRow), ("7d", Claude2Compact7dRow),
             ("Des", Claude2CompactDesignRow), ("Fab", Claude2CompactFableRow));
         SetClaudeCompactPlan(Claude2CompactPlan, c.SubscriptionType, c.Resets, claude2Account?.Priority,
-            ClaudeRowKinds(c.FiveHour != null, showDesign, showFable));
+            ClaudeRowKinds(c.FiveHour != null, showDesign, showFable), claude2Account?.ManualResets);
 
         var range = (c.FiveHour != null ? $"5h: in {FormatResetCountdown(c.FiveHour.ResetsAt)} • " : "")
             + $"7d: {FormatResetDate(c.SevenDay.ResetsAt)}";
@@ -2246,9 +2246,11 @@ public partial class UsagePopup : Window
                 Foreground = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66)),
                 FontSize = Math.Max(6, tb.FontSize - 2),
             });
-        var badge = ResetBadge(resets);
+        var badge = account?.ManualResets == null ? ResetBadge(resets) : null;
         if (badge != null)
             tb.Inlines.Add(new ResetBadgeRun($"  {badge}") { FontSize = Math.Max(6, tb.FontSize - 2) });
+        if (account?.ManualResets is { } manual)
+            tb.Inlines.Add(new Run($"  {ManualResetLabel(manual, compact: false)}") { FontSize = Math.Max(6, tb.FontSize - 2) });
         var priority = FormatPriority(account?.Priority);
         if (priority != null)
             tb.Inlines.Add(new Run($"  {priority}")
@@ -2261,7 +2263,7 @@ public partial class UsagePopup : Window
             tb.Inlines.Add(new LineBreak());
             AddAccountLine(tb.Inlines, account!.Email, account, Math.Max(6, tb.FontSize - 2), now ?? DateTimeOffset.Now);
         }
-        var tips = new[] { AvailabilityTooltip(account), ExpiryTooltip(account?.Expiry), RenewalTooltip(account?.Renewal), ResetTooltip(resets), DataAgeTooltip(account, now) }.Where(t => t != null);
+        var tips = new[] { AvailabilityTooltip(account), ExpiryTooltip(account?.Expiry), RenewalTooltip(account?.Renewal), ResetTooltip(resets, account?.ManualResets), DataAgeTooltip(account, now) }.Where(t => t != null);
         ToolTip.SetTip(tb, tips.Any() ? string.Join("\n", tips) : null);
     }
 
@@ -2509,8 +2511,38 @@ public partial class UsagePopup : Window
         return parts.Count > 0 ? string.Join(" ", parts) : null;
     }
 
-    private static string? ResetTooltip(ResetCredits? r)
+    internal static string ManualResetLabel(ManualResets resets, bool compact) => resets.LastObservation switch
     {
+        null => compact ? "Resets ?" : "Resets unavailable",
+        { Status: "ineligible" } => compact ? "Past inelig." : "Previously ineligible",
+        { Count: { } count } => compact ? $"Past ↻{count}" : $"Last saved resets {count}",
+        _ => compact ? "Resets ?" : "Reset count unavailable",
+    };
+
+    internal static string? ResetTooltip(ResetCredits? r, ManualResets? manual = null)
+    {
+        if (manual != null)
+        {
+            var lines = new List<string> { "Current manual resets unavailable" };
+            if (manual.MissingField is { } missing) lines.Add($"Missing {missing}");
+            if (manual.LastObservation is not { } last) return string.Join("\n", lines);
+            lines.Add(ManualResetLabel(manual, compact: false));
+            if (last.ObservedAt.HasValue) lines.Add($"Stored usage · {FormatCentralTime(last.ObservedAt)}");
+            if (last.Eligible.HasValue) lines.Add(last.Eligible.Value ? "Eligible at observation" : $"Ineligible at observation {last.Reason}".TrimEnd());
+            if (last.NextExpiry.HasValue) lines.Add($"Next expiry at observation {FormatCentralTime(last.NextExpiry)}");
+            foreach (var type in last.Types)
+                lines.Add($"{type.Type} · {type.Count?.ToString() ?? "unknown"}{(type.Scope.Count > 0 ? " · " + string.Join(", ", type.Scope) : "")}");
+            foreach (var grant in last.Grants)
+            {
+                var details = new[] { grant.Label ?? grant.Id ?? "Grant", $"{grant.Count?.ToString() ?? "unknown"} remaining",
+                    grant.Status, grant.Scope.Count > 0 ? string.Join(", ", grant.Scope) : null,
+                    grant.Usable == true ? "usable at observation" : grant.Usable == false ? "not usable at observation" : null,
+                    grant.StartsAt.HasValue ? $"starts {FormatCentralTime(grant.StartsAt)}" : null,
+                    grant.ExpiresAt.HasValue ? $"expires {FormatCentralTime(grant.ExpiresAt)}" : null };
+                lines.Add(string.Join(" · ", details.OfType<string>()));
+            }
+            return string.Join("\n", lines);
+        }
         if (r == null) return null;
         static string N(int n, string what) => $"{n} {what}reset{(n == 1 ? "" : "s")}";
         var s = !r.IsSplit ? N(r.AvailableCount, "limit ") + " available"
@@ -2554,7 +2586,7 @@ public partial class UsagePopup : Window
 
     // visibleKinds: the rows this account shows, so the plan name goes on the first visible line.
     internal static void SetClaudeCompactPlan(StackPanel column, string? plan, ResetCredits? resets, double? priority,
-        IReadOnlyCollection<string> visibleKinds)
+        IReadOnlyCollection<string> visibleKinds, ManualResets? manual = null)
     {
         var slots = column.Children.OfType<TextBlock>().ToList();
         var lines = slots.Where(s => s.Tag is string k && (k == "extra" || visibleKinds.Contains(k))).ToList();
@@ -2575,8 +2607,9 @@ public partial class UsagePopup : Window
         var first = lines[0];
         var label = FormatPlan(plan);
         if (label != null) Add(first, label);
-        if (resets is { SevenDayCount: > 0 }) AddBadge(Line("7d"), $"↻{resets.SevenDayCount}");
-        if (resets is { FableCount: > 0 })
+        if (manual != null) Add(extra, ManualResetLabel(manual, compact: true));
+        if (manual == null && resets is { SevenDayCount: > 0 }) AddBadge(Line("7d"), $"↻{resets.SevenDayCount}");
+        if (manual == null && resets is { FableCount: > 0 })
         {
             var fab = Line("Fab");
             AddBadge(fab, fab == extra ? $"Fab↻{resets.FableCount}" : $"↻{resets.FableCount}");
@@ -2586,23 +2619,24 @@ public partial class UsagePopup : Window
         var p = FormatPriority(priority);
         if (p != null) Add(lines.Count > 2 ? lines[1] : first, p, PriorityColor);
         foreach (var slot in lines) slot.IsVisible = slot.Inlines!.Count > 0 || slot != extra;
-        ToolTip.SetTip(column, ResetTooltip(resets));
+        ToolTip.SetTip(column, ResetTooltip(resets, manual));
     }
 
     // Compact plan column: reset badge to the right of the plan.
     // Priority follows; the column wraps rather than clipping when all three don't fit.
-    private static void SetCompactPlan(TextBlock tb, string? plan, ResetCredits? resets, double? priority = null)
+    private static void SetCompactPlan(TextBlock tb, string? plan, ResetCredits? resets, double? priority = null, ManualResets? manual = null)
     {
         tb.TextWrapping = TextWrapping.Wrap;
         tb.Inlines!.Clear();
         tb.Inlines.Add(new Run(FormatPlan(plan) ?? ""));
-        var badge = ResetBadge(resets);
+        var badge = manual == null ? ResetBadge(resets) : null;
         if (badge != null)
             tb.Inlines.Add(new ResetBadgeRun($" {badge}"));
         var p = FormatPriority(priority);
         if (p != null)
             tb.Inlines.Add(new Run($" {p}") { Foreground = new SolidColorBrush(PriorityColor) });
-        ToolTip.SetTip(tb, ResetTooltip(resets));
+        if (manual != null) tb.Inlines.Add(new Run($" {ManualResetLabel(manual, compact: true)}"));
+        ToolTip.SetTip(tb, ResetTooltip(resets, manual));
     }
 
     // Providers disagree on casing: usage-api sends Claude's tier already

@@ -42,9 +42,9 @@ Check(Call("ShortEmail", (string?)null) == null, "Missing email not null");
 Check((string?)Call("FormatPriority", (double?)10) == "P10", "Priority label wrong");
 Check(Call("FormatPriority", (double?)null) == null, "Unset priority shown");
 var plan = new TextBlock();
-Call("SetCompactPlan", plan, "max", null, (double?)9);
+Call("SetCompactPlan", plan, "max", null, (double?)9, null);
 Check(plan.Inlines!.Count == 2 && plan.Inlines.Text == "Max P9", $"Compact plan with priority wrong: {plan.Inlines.Text}");
-Call("SetCompactPlan", plan, "max", null, null);
+Call("SetCompactPlan", plan, "max", null, null, null);
 Check(plan.Inlines.Text == "Max", "Unset priority left in compact plan");
 var title = new TextBlock { FontSize = 10 };
 var now = DateTimeOffset.Parse("2026-11-03T20:00:00Z");
@@ -291,7 +291,7 @@ Dictionary<string, string> PlanLines(UsageMonitor.Services.ResetCredits? r, doub
     var column = new StackPanel();
     var rows = new[] { "5h", "7d", "Fab", "Des" }.Select(k => (k, (Control)new Grid())).ToArray();
     Call("EnsurePlanSlots", column, rows);
-    Call("SetClaudeCompactPlan", column, "Max 20x", r, priority, kinds);
+    Call("SetClaudeCompactPlan", column, "Max 20x", r, priority, kinds, null);
     return column.Children.OfType<TextBlock>().Where(t => t.IsVisible).ToDictionary(t => (string)t.Tag!, t => t.Inlines!.Text ?? "");
 }
 string Show(Dictionary<string, string> d) => string.Join(" | ", d.Select(kv => $"{kv.Key}={kv.Value}"));
@@ -317,11 +317,41 @@ lines = PlanLines(null, null, "7d", "Fab");
 Check(lines["7d"] == "Max 20x" && lines["Fab"] == "" && !lines.ContainsKey("extra"), $"No-reset plan column wrong: {Show(lines)}");
 Check((string?)Call("ResetBadge", split) == "↻1 Fab↻2" && (string?)Call("ResetBadge", old) == "↻2"
     && Call("ResetBadge", split with { WeeklyCount = 0, FableCount = 0, AvailableCount = 0 }) == null, "Full-view reset badge wrong");
-var tip = (string)Call("ResetTooltip", split)!;
+var tip = (string)Call("ResetTooltip", split, null)!;
 Check(tip.StartsWith("1 weekly reset, 2 Fable resets available"), $"Reset tooltip wrong: {tip}");
-Check(((string)Call("ResetTooltip", unknown)!).Contains("2 unrecognized resets (counted on 7d)"), "Unknown resets missing from tooltip");
-Check(((string)Call("ResetTooltip", old)!).StartsWith("2 limit resets available"), "Older usage-api tooltip changed");
+Check(((string)Call("ResetTooltip", unknown, null)!).Contains("2 unrecognized resets (counted on 7d)"), "Unknown resets missing from tooltip");
+Check(((string)Call("ResetTooltip", old, null)!).StartsWith("2 limit resets available"), "Older usage-api tooltip changed");
 Console.WriteLine("PASS: Claude weekly resets on the 7d line, Fable resets on the Fab line, unknown on 7d, older usage-api unchanged");
+
+UsageMonitor.Services.ManualResets? Manual(string json)
+{
+    using var document = System.Text.Json.JsonDocument.Parse(json);
+    return (UsageMonitor.Services.ManualResets?)typeof(UsageMonitor.Services.UsageApiService)
+        .GetMethod("ParseManualResets", BindingFlags.NonPublic | BindingFlags.Static)!
+        .Invoke(null, new object[] { document.RootElement });
+}
+string ManualLabel(UsageMonitor.Services.ManualResets resets, bool compact) => (string)Call("ManualResetLabel", resets, compact)!;
+string ManualTip(UsageMonitor.Services.ManualResets resets) => (string)Call("ResetTooltip", null, resets)!;
+var absentManual = Manual("""{"manual_resets":{"status":"unavailable","missing_field":"rate_limit_reset_credits.available_count"}}""")!;
+Check(Manual("{}") == null && ManualLabel(absentManual, true) == "Resets ?",
+    "New unavailable state or legacy fallback lost");
+Check(ManualTip(absentManual)!.Contains("rate_limit_reset_credits.available_count"), "Missing source field lost");
+var savedManual = Manual("""
+    {"manual_resets":{"status":"unavailable","last_observation":{"status":"zero","available_count":0,"eligible":true,
+      "source":"stored_usage","observed_at":"2026-11-11T14:22:31Z",
+      "types":[{"type":"fable","available_count":0,"scope":["seven_day_overage_included"]}],
+      "grants":[{"id":"fable-grant","remaining_count":0,"scope":["seven_day_overage_included"],"usable_now":false,
+         "expires_at":"2027-03-09T07:59:00Z"}]}}}
+    """)!;
+Check(ManualLabel(savedManual, true) == "Past ↻0", "Saved zero displayed as current or unavailable");
+var manualTip = ManualTip(savedManual)!;
+Check(manualTip.Contains("Current manual resets unavailable") && manualTip.Contains("fable-grant") &&
+      manualTip.Contains("seven_day_overage_included") && manualTip.Contains("not usable at observation"),
+    "Saved grant details missing");
+var ineligibleManual = Manual("""{"manual_resets":{"last_observation":{"status":"ineligible","eligible":false,"eligibility_reason":"plan_changed"}}}""")!;
+Check(ManualLabel(ineligibleManual, false) == "Previously ineligible" &&
+      ManualTip(ineligibleManual)!.Contains("plan_changed"), "Past ineligibility missing");
+Console.WriteLine("PASS: manual reset unavailability, historical zero and eligibility, and source grant details");
 
 // Greying an exhausted account keeps its "↻N" reset badges cyan in every place they are drawn.
 bool KeepsCyan(TextBlock tb)
@@ -334,12 +364,12 @@ bool KeepsCyan(TextBlock tb)
         && c == Avalonia.Media.Color.FromRgb(0x4D, 0xD0, 0xE1));
 }
 var cyanPlan = new TextBlock();
-Call("SetCompactPlan", cyanPlan, "prolite", split, (double?)1);
+Call("SetCompactPlan", cyanPlan, "prolite", split, (double?)1, null);
 var cyanTitle = new TextBlock { FontSize = 10 };
 Call("SetTitleWithPlan", cyanTitle, "Codex #3", "prolite", split, null, now);
 var cyanColumn = new StackPanel();
 Call("EnsurePlanSlots", cyanColumn, new[] { "7d", "Fab" }.Select(k => (k, (Control)new Grid())).ToArray());
-Call("SetClaudeCompactPlan", cyanColumn, "Max 20x", split, (double?)8, new[] { "7d", "Fab" });
+Call("SetClaudeCompactPlan", cyanColumn, "Max 20x", split, (double?)8, new[] { "7d", "Fab" }, null);
 Check(KeepsCyan(cyanPlan) && KeepsCyan(cyanTitle)
     && cyanColumn.Children.OfType<TextBlock>().Where(t => t.Inlines!.Text?.Contains('↻') == true).All(KeepsCyan),
     "Reset badge greyed out with its exhausted account");

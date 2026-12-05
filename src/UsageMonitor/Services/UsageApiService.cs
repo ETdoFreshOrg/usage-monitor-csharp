@@ -21,6 +21,14 @@ public record ResetCredits(int AvailableCount, DateTimeOffset? NextExpiresAt, Da
     // (older usage-api, Codex) the whole count, as before.
     public int SevenDayCount => WeeklyCount is { } weekly ? weekly + OtherCount : AvailableCount;
 }
+public record ManualResetType(string Type, long? Count, IReadOnlyList<string> Scope);
+public record ManualResetGrant(string? Id, string? Label, string? Status, long? Count,
+    IReadOnlyList<string> Scope, bool? Usable, DateTimeOffset? StartsAt, DateTimeOffset? ExpiresAt);
+public record ManualResetObservation(string? Status, long? Count, bool? Eligible, string? Reason,
+    DateTimeOffset? ObservedAt, DateTimeOffset? NextExpiry, string? Source,
+    IReadOnlyList<ManualResetType> Types, IReadOnlyList<ManualResetGrant> Grants);
+public record ManualResets(string? MissingField, ManualResetObservation? LastObservation);
+
 // FiveHour is null for accounts without a 5-hour limit (or with no open session); hide it then.
 public record ClaudeBlock(UsageWindow? FiveHour, UsageWindow SevenDay, UsageWindow? SevenDayDesign, UsageWindow? SevenDayFable, string? SubscriptionType, ResetCredits? Resets);
 // Codex account-wide windows, each filed by its length: Primary is the 5-hour one, OneDay the 24-hour one,
@@ -44,7 +52,7 @@ public record UsageAccount(string Key, string Id, string Name, ClaudeBlock? Clau
 // Expiry is set when the subscription ends instead of renewing (null while it renews).
 public record AccountInfo(string? Email, double? Priority, DateTimeOffset? FetchedAt = null,
     string? DataSource = null, string? Staleness = null, bool Blocked = false, DateTimeOffset? AvailableAt = null,
-    Renewal? Renewal = null, Expiry? Expiry = null, string? Id = null, string? DisplayName = null);
+    Renewal? Renewal = null, Expiry? Expiry = null, string? Id = null, string? DisplayName = null, ManualResets? ManualResets = null);
 
 // usage-api's native_usage.antigravity: one shared Antigravity subscription (no per-account email), its quota
 // split into groups (Gemini models; Claude and GPT models), each with 5-hour and weekly windows. UsedPercent is
@@ -185,9 +193,37 @@ public class UsageApiService : IDisposable
             info[entry.Name] = new AccountInfo(ReadString(a, "name"), ReadDouble(a, "priority"),
                 ReadDateTimeOffset(entry.Value, "fetchedAt"), ReadString(entry.Value, "dataSource"),
                 ReadString(entry.Value, "staleness"), Renewal: ParseRenewal(entry.Value), Expiry: ParseExpiry(entry.Value),
-                Id: ReadString(a, "id"));
+                Id: ReadString(a, "id"), ManualResets: ParseManualResets(entry.Value));
         }
         return info;
+    }
+
+    internal static ManualResets? ParseManualResets(JsonElement entry)
+    {
+        if (!entry.TryGetProperty("manual_resets", out var resets) || resets.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var missing = ReadString(resets, "missing_field");
+        if (!resets.TryGetProperty("last_observation", out var last) || last.ValueKind != JsonValueKind.Object)
+            return new ManualResets(missing, null);
+
+        static IEnumerable<JsonElement> Items(JsonElement el, string key) =>
+            el.TryGetProperty(key, out var array) && array.ValueKind == JsonValueKind.Array
+                ? array.EnumerateArray().ToArray() : Array.Empty<JsonElement>();
+        static string[] Scope(JsonElement el) =>
+            Items(el, "scope").Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()!).ToArray();
+        static bool? Flag(JsonElement el, string key) =>
+            el.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? v.GetBoolean() : null;
+        var types = Items(last, "types").Where(v => v.ValueKind == JsonValueKind.Object)
+            .Select(v => new ManualResetType(ReadString(v, "type") ?? "other", ReadInt64(v, "available_count"), Scope(v))).ToArray();
+        var grants = Items(last, "grants").Where(v => v.ValueKind == JsonValueKind.Object)
+            .Select(v => new ManualResetGrant(ReadString(v, "id"), ReadString(v, "label"), ReadString(v, "status"),
+                ReadInt64(v, "remaining_count"), Scope(v), Flag(v, "usable_now"), ReadDateTimeOffset(v, "starts_at"),
+                ReadDateTimeOffset(v, "expires_at"))).ToArray();
+        return new ManualResets(missing, new ManualResetObservation(ReadString(last, "status"), ReadInt64(last, "available_count"),
+            Flag(last, "eligible"), ReadString(last, "eligibility_reason"), ReadDateTimeOffset(last, "observed_at"),
+            ReadDateTimeOffset(last, "next_expires_at"), ReadString(last, "source"), types, grants));
     }
 
     public static AntigravityBlock? ParseAntigravity(string json)
