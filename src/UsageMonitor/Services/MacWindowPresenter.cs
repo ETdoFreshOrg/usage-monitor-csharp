@@ -70,9 +70,15 @@ internal static class MacWindowPresenter
 
         try
         {
-            var application = SendIntPtr(objc_getClass("NSRunningApplication"), Selector("currentApplication"));
-            if (application != 0)
-                SendByteNUInt(application, Selector("activateWithOptions:"), ActivateIgnoringOtherApps);
+            // NSApplication.activate (macOS 14+) is the call macOS still honours for an app the user just
+            // interacted with (here, its menu-bar item); older systems use activateIgnoringOtherApps:.
+            var app = SendIntPtr(objc_getClass("NSApplication"), Selector("sharedApplication"));
+            if (app == 0)
+                return;
+            if (SendByteSel(app, Selector("respondsToSelector:"), Selector("activate")) != 0)
+                SendVoid(app, Selector("activate"));
+            else
+                SendVoidByte(app, Selector("activateIgnoringOtherApps:"), 1);
         }
         catch (Exception ex)
         {
@@ -137,6 +143,9 @@ internal static class MacWindowPresenter
 
     [DllImport("/usr/lib/libobjc.A.dylib")]
     private static extern nint objc_getClass(string name);
+
+    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    private static extern byte SendByteSel(nint receiver, nint selector, nint argument);
 
     [DllImport("/usr/lib/libobjc.A.dylib")]
     private static extern nint sel_registerName(string name);
