@@ -285,11 +285,21 @@ public partial class UsagePopup
         return (rows, unknown);
     }
 
+    // usage-api calls the whole subscription stale when any one window is (an unused weekly window with no
+    // reset keeps an old, passed cycle). Grey the block only when no window has a fresh reading; the windows
+    // without one are listed under "No current reading" either way.
+    internal static bool AntigravityIsStale(AntigravityBlock block)
+    {
+        var windows = block.Groups.SelectMany(g => g.Windows).ToList();
+        if (windows.All(w => w.Status == null)) return block.Status == "stale";
+        return !windows.Any(w => w.Status == "fresh" && w.UsedPercent != null && !w.Expired);
+    }
+
     // The Antigravity subscription as one more account block, in both views, after the other providers.
     private void AddAntigravity(AntigravityBlock block, DateTimeOffset now)
     {
         var (rows, unknown) = AntigravityRows(block);
-        var stale = block.Status == "stale";
+        var stale = AntigravityIsStale(block);
         var exhausted = !stale && rows.Any(r => r.Window.UsedPercent >= 100);
         var color = stale ? StaleColor : exhausted ? ExhaustedColor : AntigravityAccentColor;
         var info = new AccountInfo(null, null, block.ObservedAt, null, block.Status,

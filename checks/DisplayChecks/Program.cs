@@ -472,6 +472,16 @@ Console.WriteLine("PASS: renamed accounts show their name in the popup");
     var agUnknown = (List<string>)agSplit.Item2;
     Check(string.Join(",", rows.Select(r => $"{r.Name}={r.Window.UsedPercent}")) == "C+G 5h=0,C+G 7d=60", $"Antigravity rows wrong: {string.Join(",", rows.Select(r => r.Name))}");
     Check(string.Join(",", agUnknown) == "Gem 5h,Gem 7d", $"Antigravity unknown windows wrong: {string.Join(",", agUnknown)}");
+    Check((bool)Call("AntigravityIsStale", block)!, "All-stale Antigravity reading not greyed");
+    const string mixed = """
+    {"native_usage":{"antigravity":{"subscription":{"account":"antigravity-personal","observed_at":"2026-12-05T04:10:20Z","status":"stale",
+      "groups":[{"id":"gemini_models","label":"Gemini Models","windows":[
+          {"period":"five_hour","used_percent":49.3,"resets_at":"2026-12-05T07:32:32Z","expired":false,"status":"fresh"}]},
+        {"id":"claude_gpt_models","label":"Claude and GPT Models","windows":[
+          {"period":"weekly","used_percent":null,"resets_at":"2026-11-30T23:18:11Z","expired":true,"status":"stale"}]}]}}}}
+    """;
+    var mixedBlock = UsageMonitor.Services.UsageApiService.ParseAntigravity(mixed)!;
+    Check(!(bool)Call("AntigravityIsStale", mixedBlock)!, "One stale window greyed a block with fresh readings");
     Check(UsageMonitor.Services.UsageApiService.ParseAntigravity("""{"native_usage":{"antigravity":{"telemetry":"unavailable"}}}""") == null,
         "Antigravity without a quota reading should not show");
     Check(UsageMonitor.Services.UsageApiService.ParseAntigravity("""{"providers":{}}""") == null, "Missing native_usage should not show");
