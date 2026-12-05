@@ -49,7 +49,7 @@ public partial class UsagePopup
         if (antigravity != null)
             groups.Add(new("Antigravity",
                 new[] { new AccountMenuEntry(AntigravityNameKey(antigravity), "Antigravity", null, ProviderToggle.Antigravity, null) },
-                Array.Empty<(ProviderToggle, string)>()));
+                new[] { Option(ProviderToggle.AntigravityClaudeGpt) }));
         return groups;
     }
 

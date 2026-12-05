@@ -398,6 +398,7 @@ Console.WriteLine($"PASS: memory watchdog restart rule and self-sampling ({Usage
     Check(groups[1].Accounts[2].NameKey == "id-claude4" && groups[1].Accounts[3].NameKey == "claude7", "Additional account name keys wrong");
     Check(groups[2].Accounts.Single().NameKey == "antigravity:antigravity-personal", "Antigravity name key wrong");
     Check(groups[0].Options.Select(o => o.Key).SequenceEqual(new[] { UsagePopup.ProviderToggle.CodexSpark }), "Codex options wrong");
+    Check(groups[2].Options.Select(o => o.Key).SequenceEqual(new[] { UsagePopup.ProviderToggle.AntigravityClaudeGpt }), "Antigravity submenu lacks Show Claude + GPT");
     Check(groups[1].Options.Count == 3, "Claude options wrong");
     // Every toggle appears exactly once: top-level, as an account, or as a submenu option.
     var placed = UsagePopup.GeneralProviderToggles.Select(t => t.Key)
@@ -430,6 +431,10 @@ Console.WriteLine("PASS: tray menu groups Codex, Claude and Antigravity accounts
         var reloaded = Config.Load();
         Check(reloaded.GetAccountName("id-claude4") == null && !reloaded.AccountNames.ContainsKey("id-claude4"), "Empty name did not restore the default");
         Check(reloaded.AccountVisibility.ContainsKey("id-claude4"), "Reset name touched the account id");
+        Check(reloaded.ShowAntigravityClaudeGpt, "Claude + GPT rows should be shown by default");
+        reloaded.ShowAntigravityClaudeGpt = false;
+        reloaded.Save();
+        Check(!Config.Load().ShowAntigravityClaudeGpt, "Show Claude + GPT off did not persist");
     }
     finally
     {
@@ -482,6 +487,17 @@ Console.WriteLine("PASS: renamed accounts show their name in the popup");
     """;
     var mixedBlock = UsageMonitor.Services.UsageApiService.ParseAntigravity(mixed)!;
     Check(!(bool)Call("AntigravityIsStale", mixedBlock)!, "One stale window greyed a block with fresh readings");
+    // "Show Claude + GPT" off: only the Gemini rows, and nothing about C+G in the notes or the staleness.
+    var geminiOnly = (UsageMonitor.Services.AntigravityBlock)Call("WithoutClaudeGpt", block)!;
+    dynamic geminiSplit = Call("AntigravityRows", geminiOnly)!;
+    Check(((List<(string Name, UsageMonitor.Services.UsageWindow Window)>)geminiSplit.Item1).Count == 0
+          && string.Join(",", (List<string>)geminiSplit.Item2) == "Gem 5h,Gem 7d", "C+G rows or notes left in with Claude + GPT off");
+    var mixedGemini = (UsageMonitor.Services.AntigravityBlock)Call("WithoutClaudeGpt", mixedBlock)!;
+    dynamic mixedSplit = Call("AntigravityRows", mixedGemini)!;
+    Check(string.Join(",", ((List<(string Name, UsageMonitor.Services.UsageWindow Window)>)mixedSplit.Item1).Select(r => r.Name)) == "Gem 5h"
+          && ((List<string>)mixedSplit.Item2).Count == 0, "Stale C+G weekly still listed with Claude + GPT off");
+    Check(!(bool)Call("AntigravityIsStale", mixedGemini)!, "Fresh Gemini block greyed with Claude + GPT off");
+    Check(mixedBlock.Groups.Count == 2, "Filtering changed the parsed block");
     Check(UsageMonitor.Services.UsageApiService.ParseAntigravity("""{"native_usage":{"antigravity":{"telemetry":"unavailable"}}}""") == null,
         "Antigravity without a quota reading should not show");
     Check(UsageMonitor.Services.UsageApiService.ParseAntigravity("""{"providers":{}}""") == null, "Missing native_usage should not show");

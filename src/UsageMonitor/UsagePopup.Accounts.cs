@@ -160,8 +160,9 @@ public partial class UsagePopup
             AdditionalAccountsFull.Children.Add(new Border { Child = full, Background = Brush.Parse("#222222"),
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(8) });
         }
-        if (_lastStatus?.Antigravity is { } antigravity && _config.ShowAntigravity)
-            AddAntigravity(antigravity, DateTimeOffset.Now);
+        if (_lastStatus?.Antigravity is { } antigravity && _config.ShowAntigravity
+            && (_config.ShowAntigravityClaudeGpt ? antigravity : WithoutClaudeGpt(antigravity)) is { Groups.Count: > 0 } shown)
+            AddAntigravity(shown, DateTimeOffset.Now);
         if (AdditionalAccountsFull.Parent is Control fullHost) fullHost.IsVisible = AdditionalAccountsFull.Children.Count > 0;
         OrderCompactAccounts();
         if (changed) AccountsChanged?.Invoke();
@@ -180,6 +181,7 @@ public partial class UsagePopup
             Visible = accounts.Select(a => IsAccountVisible(a.Id)),
             _lastStatus?.Antigravity,
             _config.ShowAntigravity,
+            _config.ShowAntigravityClaudeGpt,
             _config.AccountNames,
             _config.ShowCodexSpark,
             _config.ShowClaudeFable,
@@ -271,6 +273,17 @@ public partial class UsagePopup
 
     // Splits Antigravity's windows into rows with a current reading and the names of those without one
     // (usage-api clears a window's reading once its reset has passed, and never makes one up).
+    // The block without its "Claude and GPT Models" group, for when that part is switched off in the tray menu.
+    // Its rows, its "No current reading" entries and its staleness all go with it.
+    internal static AntigravityBlock WithoutClaudeGpt(AntigravityBlock block) => block with
+    {
+        Groups = block.Groups.Where(g => !IsClaudeGptGroup(g)).ToArray(),
+    };
+
+    private static bool IsClaudeGptGroup(AntigravityGroup group) =>
+        group.Id == "claude_gpt_models"
+        || group.Label.Contains("Claude", StringComparison.OrdinalIgnoreCase) || group.Label.Contains("GPT", StringComparison.OrdinalIgnoreCase);
+
     internal static (List<(string Name, UsageWindow Window)> Rows, List<string> Unknown) AntigravityRows(AntigravityBlock block)
     {
         var rows = new List<(string, UsageWindow)>();

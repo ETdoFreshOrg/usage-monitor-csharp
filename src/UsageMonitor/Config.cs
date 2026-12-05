@@ -81,6 +81,8 @@ public class Config
     public bool ShowZai { get; set; } = true;
     public bool ShowZaiRequests { get; set; } = true;
     public bool ShowAntigravity { get; set; } = true;
+    // Antigravity's "Claude and GPT Models" quota rows (C+G 5h / 7d). Off leaves only the Gemini rows.
+    public bool ShowAntigravityClaudeGpt { get; set; } = true;
 
     // Per-drive visibility, keyed by the drive root/mount path. Missing entries
     // default to visible so newly attached fixed drives appear automatically.
@@ -165,6 +167,7 @@ public class Config
         ApplyFlagEnv(config, "USAGE_MONITOR_SHOW_ZAI", nameof(ShowZai), v => config.ShowZai = v);
         ApplyFlagEnv(config, "USAGE_MONITOR_SHOW_ZAI_REQUESTS", nameof(ShowZaiRequests), v => config.ShowZaiRequests = v);
         ApplyFlagEnv(config, "USAGE_MONITOR_SHOW_ANTIGRAVITY", nameof(ShowAntigravity), v => config.ShowAntigravity = v);
+        ApplyFlagEnv(config, "USAGE_MONITOR_SHOW_ANTIGRAVITY_CLAUDE_GPT", nameof(ShowAntigravityClaudeGpt), v => config.ShowAntigravityClaudeGpt = v);
     }
 
     private static void ApplyFlagEnv(Config config, string envVar, string propertyName, Action<bool> set)

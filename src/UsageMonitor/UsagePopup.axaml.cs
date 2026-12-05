@@ -157,7 +157,7 @@ public partial class UsagePopup : Window
     private IReadOnlyList<GateRequest>? _lastGate;
 
     // Provider visibility toggles surfaced (in this order) in the tray "Providers" menu.
-    public enum ProviderToggle { OpenAi, OpenRouter, Jev, Gate, Codex, Codex2, CodexSpark, Claude, Claude2, ClaudeDesign, ClaudeFable, Claude2Design, Zai, ZaiRequests, Antigravity }
+    public enum ProviderToggle { OpenAi, OpenRouter, Jev, Gate, Codex, Codex2, CodexSpark, Claude, Claude2, ClaudeDesign, ClaudeFable, Claude2Design, Zai, ZaiRequests, Antigravity, AntigravityClaudeGpt }
 
     public static readonly IReadOnlyList<(ProviderToggle Key, string Label)> ProviderToggles = new[]
     {
@@ -176,6 +176,7 @@ public partial class UsagePopup : Window
         (ProviderToggle.Zai, "Z.ai Token Usage"),
         (ProviderToggle.ZaiRequests, "Z.ai Web/MCP Requests"),
         (ProviderToggle.Antigravity, "Antigravity"),
+        (ProviderToggle.AntigravityClaudeGpt, "Show Claude + GPT"),
     };
 
     public UsagePopup()
@@ -1206,6 +1207,7 @@ public partial class UsagePopup : Window
         ProviderToggle.Zai => _config.ShowZai,
         ProviderToggle.ZaiRequests => _config.ShowZaiRequests,
         ProviderToggle.Antigravity => _config.ShowAntigravity,
+        ProviderToggle.AntigravityClaudeGpt => _config.ShowAntigravityClaudeGpt,
         _ => true,
     };
 
@@ -1228,6 +1230,7 @@ public partial class UsagePopup : Window
             case ProviderToggle.Zai: _config.ShowZai = visible; break;
             case ProviderToggle.ZaiRequests: _config.ShowZaiRequests = visible; break;
             case ProviderToggle.Antigravity: _config.ShowAntigravity = visible; break;
+            case ProviderToggle.AntigravityClaudeGpt: _config.ShowAntigravityClaudeGpt = visible; break;
         }
         _config.Save();
         ReapplyProviderVisibility();
