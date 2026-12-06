@@ -2250,7 +2250,11 @@ public partial class UsagePopup : Window
         if (badge != null)
             tb.Inlines.Add(new ResetBadgeRun($"  {badge}") { FontSize = Math.Max(6, tb.FontSize - 2) });
         if (account?.ManualResets is { } manual)
-            tb.Inlines.Add(new Run($"  {ManualResetLabel(manual, compact: false)}") { FontSize = Math.Max(6, tb.FontSize - 2) });
+            {
+            var saved = ManualResetRun(manual, compact: false, prefix: "  ");
+            saved.FontSize = Math.Max(6, tb.FontSize - 2);
+            tb.Inlines.Add(saved);
+        }
         var priority = FormatPriority(account?.Priority);
         if (priority != null)
             tb.Inlines.Add(new Run($"  {priority}")
@@ -2519,6 +2523,16 @@ public partial class UsagePopup : Window
         _ => compact ? "Resets ?" : "Reset count unavailable",
     };
 
+    private static Run ManualResetRun(ManualResets resets, bool compact, string prefix = "")
+    {
+        var text = ManualResetLabel(resets, compact);
+        if (compact && resets.LastObservation?.Count is not null)
+            text = text.Replace(' ', '\u00a0');
+        text = prefix + text;
+        return resets.LastObservation is { Count: > 0, Status: "available" }
+            ? new ResetBadgeRun(text) : new Run(text);
+    }
+
     internal static string? ResetTooltip(ResetCredits? r, ManualResets? manual = null)
     {
         if (manual != null)
@@ -2527,7 +2541,8 @@ public partial class UsagePopup : Window
             if (manual.MissingField is { } missing) lines.Add($"Missing {missing}");
             if (manual.LastObservation is not { } last) return string.Join("\n", lines);
             lines.Add(ManualResetLabel(manual, compact: false));
-            if (last.ObservedAt.HasValue) lines.Add($"Stored usage · {FormatCentralTime(last.ObservedAt)}");
+            if (last.ObservedAt.HasValue)
+                lines.Add($"{(last.Source == "cliproxy_panel" ? "CLIProxyAPI panel" : "Stored usage")} · {FormatCentralTime(last.ObservedAt)}");
             if (last.Eligible.HasValue) lines.Add(last.Eligible.Value ? "Eligible at observation" : $"Ineligible at observation {last.Reason}".TrimEnd());
             if (last.NextExpiry.HasValue) lines.Add($"Next expiry at observation {FormatCentralTime(last.NextExpiry)}");
             foreach (var type in last.Types)
@@ -2607,7 +2622,7 @@ public partial class UsagePopup : Window
         var first = lines[0];
         var label = FormatPlan(plan);
         if (label != null) Add(first, label);
-        if (manual != null) Add(extra, ManualResetLabel(manual, compact: true));
+        if (manual != null) extra.Inlines!.Add(ManualResetRun(manual, compact: true));
         if (manual == null && resets is { SevenDayCount: > 0 }) AddBadge(Line("7d"), $"↻{resets.SevenDayCount}");
         if (manual == null && resets is { FableCount: > 0 })
         {
@@ -2635,7 +2650,7 @@ public partial class UsagePopup : Window
         var p = FormatPriority(priority);
         if (p != null)
             tb.Inlines.Add(new Run($" {p}") { Foreground = new SolidColorBrush(PriorityColor) });
-        if (manual != null) tb.Inlines.Add(new Run($" {ManualResetLabel(manual, compact: true)}"));
+        if (manual != null) tb.Inlines.Add(ManualResetRun(manual, compact: true, prefix: " "));
         ToolTip.SetTip(tb, ResetTooltip(resets, manual));
     }
 

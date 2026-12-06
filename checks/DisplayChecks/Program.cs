@@ -353,6 +353,17 @@ Check(ManualLabel(ineligibleManual, false) == "Previously ineligible" &&
       ManualTip(ineligibleManual)!.Contains("plan_changed"), "Past ineligibility missing");
 Console.WriteLine("PASS: manual reset unavailability, historical zero and eligibility, and source grant details");
 
+var positiveManual = Manual("""{"manual_resets":{"last_observation":{"status":"available","available_count":2,"source":"cliproxy_panel","observed_at":"2026-12-06T01:18:57Z"}}}""")!;
+foreach (var compactMode in new[] { true, false })
+{
+    var positiveRun = (Avalonia.Controls.Documents.Run)Call("ManualResetRun", positiveManual, compactMode, "")!;
+    Check((bool)Call("KeepsOwnColor", positiveRun)!, "Positive saved resets lost cyan on a dimmed card");
+    foreach (var other in new[] { absentManual, savedManual, ineligibleManual })
+        Check(!(bool)Call("KeepsOwnColor", Call("ManualResetRun", other, compactMode, ""))!, "A count other than positive was colored cyan");
+}
+Check(ManualTip(positiveManual).Contains("CLIProxyAPI panel"), "Panel observation source missing from monitor");
+Console.WriteLine("PASS: positive saved counts retain cyan in full and compact views");
+
 // Greying an exhausted account keeps its "↻N" reset badges cyan in every place they are drawn.
 bool KeepsCyan(TextBlock tb)
 {
