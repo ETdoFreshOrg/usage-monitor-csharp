@@ -513,7 +513,7 @@ Console.WriteLine("PASS: renamed accounts show their name in the popup");
     """;
     var block = UsageMonitor.Services.UsageApiService.ParseAntigravity(json)!;
     Check(block.Account == "antigravity-personal" && block.Status == "stale" && block.Groups.Count == 2, "Antigravity block wrong");
-    dynamic agSplit = Call("AntigravityRows", block)!;
+    dynamic agSplit = Call("AntigravityRows", block, now)!;
     var rows = (List<(string Name, UsageMonitor.Services.UsageWindow Window)>)agSplit.Item1;
     var agUnknown = (List<string>)agSplit.Item2;
     Check(string.Join(",", rows.Select(r => $"{r.Name}={r.Window.UsedPercent}")) == "C+G 5h=0,C+G 7d=60", $"Antigravity rows wrong: {string.Join(",", rows.Select(r => r.Name))}");
@@ -530,11 +530,11 @@ Console.WriteLine("PASS: renamed accounts show their name in the popup");
     Check(!(bool)Call("AntigravityIsStale", mixedBlock)!, "One stale window greyed a block with fresh readings");
     // "Show Claude + GPT" off: only the Gemini rows, and nothing about C+G in the notes or the staleness.
     var geminiOnly = (UsageMonitor.Services.AntigravityBlock)Call("WithoutClaudeGpt", block)!;
-    dynamic geminiSplit = Call("AntigravityRows", geminiOnly)!;
+    dynamic geminiSplit = Call("AntigravityRows", geminiOnly, now)!;
     Check(((List<(string Name, UsageMonitor.Services.UsageWindow Window)>)geminiSplit.Item1).Count == 0
           && string.Join(",", (List<string>)geminiSplit.Item2) == "Gem 5h,Gem 7d", "C+G rows or notes left in with Claude + GPT off");
     var mixedGemini = (UsageMonitor.Services.AntigravityBlock)Call("WithoutClaudeGpt", mixedBlock)!;
-    dynamic mixedSplit = Call("AntigravityRows", mixedGemini)!;
+    dynamic mixedSplit = Call("AntigravityRows", mixedGemini, now)!;
     Check(string.Join(",", ((List<(string Name, UsageMonitor.Services.UsageWindow Window)>)mixedSplit.Item1).Select(r => r.Name)) == "Gem 5h"
           && ((List<string>)mixedSplit.Item2).Count == 0, "Stale C+G weekly still listed with Claude + GPT off");
     Check(!(bool)Call("AntigravityIsStale", mixedGemini)!, "Fresh Gemini block greyed with Claude + GPT off");
@@ -544,6 +544,45 @@ Console.WriteLine("PASS: renamed accounts show their name in the popup");
     Check(UsageMonitor.Services.UsageApiService.ParseAntigravity("""{"providers":{}}""") == null, "Missing native_usage should not show");
 }
 Console.WriteLine("PASS: Antigravity quota parsed without inventing readings");
+
+// Antigravity full and compact rows use the same white tick and signed slack hover.
+{
+    var at = DateTimeOffset.Parse("2026-12-07T06:24:00Z");
+    const string json = """
+    {"native_usage":{"antigravity":{"subscription":{"source":"manager_snapshot","status":"stale","groups":[
+      {"id":"gemini_models","windows":[
+        {"period":"five_hour","used_percent":0,"resets_at":"2026-12-07T09:34:52Z","status":"fresh","expected_percent":36},
+        {"period":"weekly","used_percent":41.3,"resets_at":"2026-12-12T21:51:32Z","status":"fresh","expected_percent":19.4}]},
+      {"id":"claude_gpt_models","windows":[
+        {"period":"five_hour","used_percent":0,"status":"fresh","expected_percent":50},
+        {"period":"weekly","used_percent":75,"resets_at":"2026-12-12T05:56:27Z","status":"fresh","expected_percent":120}]}]}}}}
+    """;
+    var block = UsageMonitor.Services.UsageApiService.ParseAntigravity(json)!;
+    (List<(string Name, UsageMonitor.Services.UsageWindow Window)> Rows, List<string> Unknown)
+        GetRows(UsageMonitor.Services.AntigravityBlock source, DateTimeOffset time) =>
+        ((List<(string, UsageMonitor.Services.UsageWindow)>, List<string>))Call("AntigravityRows", source, time)!;
+    var (rows, missing) = GetRows(block, at);
+    Check(missing.Count == 0, "Missing pace hid a used percentage");
+    Check(rows.Select(r => r.Window.ExpectedPercent).SequenceEqual(new double?[] { 36, 19.4, null, 100 }),
+        "Antigravity expected pace missing or unclamped");
+    const double weeklyTickLeft = 11.64; // 60 px of travel × 19.4%
+    foreach (var label in new[] { "Gem 7d", "AG Gem 7d" })
+    {
+        var control = (Grid)Call("AccountUsageRow", label, rows[1].Window, Avalonia.Media.Colors.Blue, true)!;
+        var bar = (Grid)control.Children[1];
+        Check(bar.Children.Count == 3 && bar.Children[2] is Border tick
+            && tick.Background == Avalonia.Media.Brushes.White && tick.Width == 2
+            && Math.Abs(tick.Margin.Left - weeklyTickLeft) < 0.001, "Antigravity white tick wrong");
+        Check((string?)ToolTip.GetTip(bar) == "Expected 19.4% at even pace\nSlack -21.9 pp", "Slack hover wrong");
+    }
+    var (rolled, _) = GetRows(block, DateTimeOffset.Parse("2026-12-07T09:34:52Z"));
+    Check(rolled[0].Window.ExpectedPercent == null, "Reset left a pace tick from the old cycle");
+    var stale = UsageMonitor.Services.UsageApiService.ParseAntigravity(json.Replace("\"status\":\"fresh\"", "\"status\":\"stale\""))!;
+    Check(GetRows(stale, at).Rows.All(r => r.Window.ExpectedPercent == null), "Stale pace rendered");
+    var dateOnly = UsageMonitor.Services.UsageApiService.ParseAntigravity(json.Replace("2026-12-12T21:51:32Z", "2026-12-12"))!;
+    Check(GetRows(dateOnly, at).Rows[1].Window.ExpectedPercent == null, "Date-only reset accepted for pace");
+}
+Console.WriteLine("PASS: Antigravity white tick and slack hover in full and compact views");
 
 if (Environment.GetEnvironmentVariable("USAGE_CHECK_LIVE_URL") is { Length: > 0 } liveUrl)
 {

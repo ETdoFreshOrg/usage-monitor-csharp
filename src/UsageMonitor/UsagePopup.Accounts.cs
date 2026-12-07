@@ -284,7 +284,7 @@ public partial class UsagePopup
         group.Id == "claude_gpt_models"
         || group.Label.Contains("Claude", StringComparison.OrdinalIgnoreCase) || group.Label.Contains("GPT", StringComparison.OrdinalIgnoreCase);
 
-    internal static (List<(string Name, UsageWindow Window)> Rows, List<string> Unknown) AntigravityRows(AntigravityBlock block)
+    internal static (List<(string Name, UsageWindow Window)> Rows, List<string> Unknown) AntigravityRows(AntigravityBlock block, DateTimeOffset now)
     {
         var rows = new List<(string, UsageWindow)>();
         var unknown = new List<string>();
@@ -292,8 +292,14 @@ public partial class UsagePopup
             foreach (var w in group.Windows)
             {
                 var name = AntigravityRowName(group.Id, group.Label, w.Period);
-                if (w.UsedPercent is { } used && !w.Expired) rows.Add((name, new UsageWindow(used, null, null, w.ResetsAt)));
-                else unknown.Add(name);
+                if (w.UsedPercent is not { } used || w.Expired)
+                {
+                    unknown.Add(name);
+                    continue;
+                }
+
+                var expected = (w.Status ?? block.Status) == "fresh" && w.ResetsAt > now ? w.ExpectedPercent : null;
+                rows.Add((name, new UsageWindow(used, expected, expected - used, w.ResetsAt)));
             }
         return (rows, unknown);
     }
@@ -311,7 +317,7 @@ public partial class UsagePopup
     // The Antigravity subscription as one more account block, in both views, after the other providers.
     private void AddAntigravity(AntigravityBlock block, DateTimeOffset now)
     {
-        var (rows, unknown) = AntigravityRows(block);
+        var (rows, unknown) = AntigravityRows(block, now);
         var stale = AntigravityIsStale(block);
         var exhausted = !stale && rows.Any(r => r.Window.UsedPercent >= 100);
         var color = stale ? StaleColor : exhausted ? ExhaustedColor : AntigravityAccentColor;
@@ -345,8 +351,8 @@ public partial class UsagePopup
         compact.Children.Add(list);
         foreach (var (name, window) in rows)
         {
-            list.Children.Add(AccountUsageRow("AG " + name, window, color));
-            full.Children.Add(AccountUsageRow(name, window, color));
+            list.Children.Add(AccountUsageRow("AG " + name, window, color, true));
+            full.Children.Add(AccountUsageRow(name, window, color, true));
         }
         if (unknown.Count > 0)
         {
@@ -382,7 +388,7 @@ public partial class UsagePopup
     private static readonly Color CodexAccentColor = Color.Parse("#64B5F6");
     private static readonly Color ClaudeAccentColor = Color.Parse("#FFB74D");
 
-    private static Grid AccountUsageRow(string label, UsageWindow window, Color color)
+    private static Grid AccountUsageRow(string label, UsageWindow window, Color color, bool showPaceDetails = false)
     {
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("68,68,42,*"), MinHeight = 13 };
         row.Children.Add(new TextBlock { Text = label, FontSize = 9, Foreground = new SolidColorBrush(color), VerticalAlignment = VerticalAlignment.Center });
@@ -397,6 +403,12 @@ public partial class UsagePopup
         row.Children.Add(bar);
         var percent = new TextBlock { FontSize = 8, Foreground = new SolidColorBrush(color), TextAlignment = TextAlignment.Right };
         SetUsedExpectedInlines(percent, window.UsedPercent, color == ExhaustedColor ? null : window.ExpectedPercent);
+        if (showPaceDetails && window.ExpectedPercent is { } pace && window.Slack is { } slack)
+        {
+            var tip = $"Expected {pace:0.#}% at even pace\nSlack {slack:+0.#;-0.#;0} pp";
+            ToolTip.SetTip(bar, tip);
+            ToolTip.SetTip(percent, tip);
+        }
         Grid.SetColumn(percent, 2);
         row.Children.Add(percent);
         // Windows that reset within a day or so count down; weekly ones show the date.

@@ -58,7 +58,8 @@ public record AccountInfo(string? Email, double? Priority, DateTimeOffset? Fetch
 // split into groups (Gemini models; Claude and GPT models), each with 5-hour and weekly windows. UsedPercent is
 // null when usage-api has no current reading for a window (a passed reset clears the old one); Expired says the
 // window's reset has passed since it was observed. Status is usage-api's "fresh" | "stale".
-public record AntigravityWindow(string Period, double? UsedPercent, DateTimeOffset? ResetsAt, bool Expired, string? Status);
+public record AntigravityWindow(string Period, double? UsedPercent, DateTimeOffset? ResetsAt, bool Expired, string? Status,
+    double? ExpectedPercent = null);
 public record AntigravityGroup(string Id, string Label, IReadOnlyList<AntigravityWindow> Windows);
 public record AntigravityBlock(string Account, string? Plan, DateTimeOffset? ObservedAt, string? Status, string? Source,
     string? ModelName, IReadOnlyList<AntigravityGroup> Groups);
@@ -245,8 +246,15 @@ public class UsageApiService : IDisposable
         {
             var used = ReadDouble(w, "used_percent")
                 ?? (ReadDouble(w, "remaining_percent") is { } left ? 100 - left : null);
-            return new AntigravityWindow(ReadString(w, "period") ?? period, used, ReadDateTimeOffset(w, "resets_at"),
-                ReadBool(w, "expired") == true, ReadString(w, "status"));
+            var reset = ReadDateTimeOffset(w, "resets_at");
+            var resetText = ReadString(w, "resets_at");
+            // An API pace value must be tied to an exact reset instant with a time zone.
+            var exactReset = reset.HasValue && resetText is { Length: >= 20 } && resetText[10] == 'T'
+                && (resetText.EndsWith('Z') || resetText[^6] is '+' or '-');
+            var expected = exactReset ? ReadDouble(w, "expected_percent") : null;
+            return new AntigravityWindow(ReadString(w, "period") ?? period, used, reset,
+                ReadBool(w, "expired") == true, ReadString(w, "status"),
+                expected is { } pace && double.IsFinite(pace) ? Math.Clamp(pace, 0, 100) : null);
         }
         if (ag.TryGetProperty("subscription", out var sub) && sub.ValueKind == JsonValueKind.Object)
         {
