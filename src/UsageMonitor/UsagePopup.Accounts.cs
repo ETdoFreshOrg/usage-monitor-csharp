@@ -394,18 +394,22 @@ public partial class UsagePopup
         row.Children.Add(new TextBlock { Text = label, FontSize = 9, Foreground = new SolidColorBrush(color), VerticalAlignment = VerticalAlignment.Center });
         var bar = new Grid { Width = 62, Height = 4, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
         bar.Children.Add(new Border { Background = Brush.Parse("#333333"), CornerRadius = new CornerRadius(2) });
-        bar.Children.Add(new Border { Background = new SolidColorBrush(color), Width = 62 * Math.Clamp(window.UsedPercent, 0, 100) / 100,
-            HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2) });
-        if (window.ExpectedPercent is { } expected)
+        // Fill = quota left; with nothing left only the grey track shows (QuotaDisplay).
+        var left = QuotaDisplay.Left(window.UsedPercent);
+        if (left > 0)
+            bar.Children.Add(new Border { Background = new SolidColorBrush(color), Width = 62 * left / 100,
+                HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2) });
+        if (QuotaDisplay.TickLeft(window.UsedPercent, window.ExpectedPercent) is { } expectedLeft)
             bar.Children.Add(new Border { Background = Brushes.White, Width = 2, HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(60 * Math.Clamp(expected, 0, 100) / 100, 0, 0, 0) });
+                Margin = new Thickness(60 * expectedLeft / 100, 0, 0, 0) });
+        ToolTip.SetTip(bar, QuotaDisplay.Tooltip(window.UsedPercent, window.ExpectedPercent));
         Grid.SetColumn(bar, 1);
         row.Children.Add(bar);
         var percent = new TextBlock { FontSize = 8, Foreground = new SolidColorBrush(color), TextAlignment = TextAlignment.Right };
         SetUsedExpectedInlines(percent, window.UsedPercent, color == ExhaustedColor ? null : window.ExpectedPercent);
         if (showPaceDetails && window.ExpectedPercent is { } pace && window.Slack is { } slack)
         {
-            var tip = $"Expected {pace:0.#}% at even pace\nSlack {slack:+0.#;-0.#;0} pp";
+            var tip = $"{QuotaDisplay.Tooltip(window.UsedPercent, null)}\nExpected {100 - pace:0.#}% left at even pace\nSlack {slack:+0.#;-0.#;0} pp";
             ToolTip.SetTip(bar, tip);
             ToolTip.SetTip(percent, tip);
         }

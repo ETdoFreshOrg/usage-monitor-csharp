@@ -11,7 +11,9 @@ public class Config
     // real on-disk preference instead of the override becoming sticky. Private = not serialized.
     private readonly HashSet<string> _envOverridden = new();
 
-    private static string GetConfigDirectory()
+    // Also holds the single-instance lock and usage.log, so a throwaway profile (USAGE_MONITOR_CONFIG_DIR)
+    // runs beside the installed app without touching its files.
+    internal static string GetConfigDirectory()
     {
         // Lets the checks (or a second, throwaway profile) use their own config.json.
         var overrideDir = Environment.GetEnvironmentVariable("USAGE_MONITOR_CONFIG_DIR");

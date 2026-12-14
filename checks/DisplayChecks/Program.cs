@@ -565,7 +565,7 @@ Console.WriteLine("PASS: Antigravity quota parsed without inventing readings");
     Check(missing.Count == 0, "Missing pace hid a used percentage");
     Check(rows.Select(r => r.Window.ExpectedPercent).SequenceEqual(new double?[] { 36, 19.4, null, 100 }),
         "Antigravity expected pace missing or unclamped");
-    const double weeklyTickLeft = 11.64; // 60 px of travel × 19.4%
+    const double weeklyTickLeft = 48.36; // 60 px of travel × 80.6% expected left (19.4% expected used)
     foreach (var label in new[] { "Gem 7d", "AG Gem 7d" })
     {
         var control = (Grid)Call("AccountUsageRow", label, rows[1].Window, Avalonia.Media.Colors.Blue, true)!;
@@ -573,7 +573,8 @@ Console.WriteLine("PASS: Antigravity quota parsed without inventing readings");
         Check(bar.Children.Count == 3 && bar.Children[2] is Border tick
             && tick.Background == Avalonia.Media.Brushes.White && tick.Width == 2
             && Math.Abs(tick.Margin.Left - weeklyTickLeft) < 0.001, "Antigravity white tick wrong");
-        Check((string?)ToolTip.GetTip(bar) == "Expected 19.4% at even pace\nSlack -21.9 pp", "Slack hover wrong");
+        Check((string?)ToolTip.GetTip(bar) == "59% left (41% used)\nExpected 80.6% left at even pace\nSlack -21.9 pp", $"Slack hover wrong: {ToolTip.GetTip(bar)}");
+        Check(bar.Children[1] is Border { Width: var fillWidth } && Math.Abs(fillWidth - 62 * 0.587) < 0.001, "Antigravity fill is not quota left");
     }
     var (rolled, _) = GetRows(block, DateTimeOffset.Parse("2026-12-07T09:34:52Z"));
     Check(rolled[0].Window.ExpectedPercent == null, "Reset left a pace tick from the old cycle");
@@ -583,6 +584,60 @@ Console.WriteLine("PASS: Antigravity quota parsed without inventing readings");
     Check(GetRows(dateOnly, at).Rows[1].Window.ExpectedPercent == null, "Date-only reset accepted for pace");
 }
 Console.WriteLine("PASS: Antigravity white tick and slack hover in full and compact views");
+
+// Quota left: every bar and percentage converts usage-api's used values exactly once (QuotaDisplay).
+{
+    var color = Avalonia.Media.Colors.Blue;
+    (Grid Bar, TextBlock Pct) Row(double used, double? expected)
+    {
+        var control = (Grid)Call("AccountUsageRow", "Claude 7d", new UsageMonitor.Services.UsageWindow(used, expected, null, null), color, false)!;
+        return ((Grid)control.Children[1], (TextBlock)control.Children[2]);
+    }
+    double FillWidth(Grid bar) => bar.Children.OfType<Border>().Where(b => b.Width != 2 && !double.IsNaN(b.Width)).Select(b => b.Width).DefaultIfEmpty(0).Sum();
+    Border? Tick(Grid bar) => bar.Children.OfType<Border>().FirstOrDefault(b => b.Width == 2);
+
+    var (fullBar, fullPct) = Row(0, 20);
+    Check(Math.Abs(FillWidth(fullBar) - 62) < 0.001, "0% used should be a full bar");
+    Check(fullPct.Inlines!.Text == "100% 80%", $"Full text wrong: {fullPct.Inlines.Text}");
+    Check(Tick(fullBar) is { } t1 && Math.Abs(t1.Margin.Left - 48) < 0.001, "Expected-left tick not at 80%");
+    Check((string?)ToolTip.GetTip(fullBar) == "100% left (0% used)\nExpected 80% left at an even pace", $"Full tooltip wrong: {ToolTip.GetTip(fullBar)}");
+
+    var (partBar, partPct) = Row(70, 40);
+    Check(Math.Abs(FillWidth(partBar) - 62 * 0.3) < 0.001, "70% used should leave a 30% fill");
+    Check(partPct.Inlines!.Text == "30% 60%", $"Partial text wrong: {partPct.Inlines.Text}");
+    Check(Tick(partBar) is { } t2 && Math.Abs(t2.Margin.Left - 36) < 0.001, "Expected-left tick not at 60%");
+
+    var (emptyBar, emptyPct) = Row(100, 60);
+    Check(FillWidth(emptyBar) == 0 && Tick(emptyBar) == null && emptyBar.Children.Count == 1, "0% left must be the grey track alone");
+    Check(emptyPct.Inlines!.Text == "0%", $"Empty text wrong: {emptyPct.Inlines.Text}");
+
+    var (overBar, overPct) = Row(112.5, 60);
+    Check(FillWidth(overBar) == 0 && Tick(overBar) == null, "Over-limit bar not empty");
+    Check(overPct.Inlines!.Text == "0% over", $"Over-limit text wrong: {overPct.Inlines.Text}");
+    Check((string?)ToolTip.GetTip(overBar) == "0% left: over the limit (112.5% used)", "Over-limit tooltip wrong");
+
+    var none = new TextBlock();
+    Call("SetUsedExpectedInlines", none, null, (double?)50);
+    Check(none.Inlines!.Text == "—" && (string?)ToolTip.GetTip(none) == "No reading for this window", "No reading shown as a number");
+
+    var two = new TextBlock { FontSize = 10 };
+    Call("SetTwoUsedExpectedInlines", two, 30.0, (double?)20, 60.0, (double?)45, "5h", "7d");
+    Check(two.Inlines!.Text == "70% (80%) / 40% (55%) left", $"Two-window header wrong: {two.Inlines.Text}");
+    Check((string?)ToolTip.GetTip(two) == "5h: 70% left (30% used)\nExpected 80% left at an even pace\n7d: 40% left (60% used)\nExpected 55% left at an even pace",
+        $"Two-window tooltip wrong: {ToolTip.GetTip(two)}");
+
+    // Antigravity sends remaining_percent; it must land on the same bar as the equivalent used_percent.
+    var fromRemaining = UsageMonitor.Services.UsageApiService.ParseAntigravity("""
+        {"native_usage":{"antigravity":{"subscription":{"source":"manager_snapshot","observed_at":"2026-12-07T10:00:00Z","status":"fresh","groups":[
+          {"id":"gemini_models","label":"Gemini Models","windows":[{"period":"weekly","remaining_percent":25,"resets_at":"2026-12-12T21:51:32Z","status":"fresh"}]}]}}}}
+        """)!;
+    var remainingWindow = fromRemaining.Groups[0].Windows[0];
+    Check(remainingWindow.UsedPercent == 75, $"remaining_percent 25 not read as 75% used: {remainingWindow.UsedPercent}");
+    var (remBar, remPct) = Row(remainingWindow.UsedPercent!.Value, null);
+    Check(Math.Abs(FillWidth(remBar) - 62 * 0.25) < 0.001 && remPct.Inlines!.Text == "25%", "remaining_percent source not drawn as 25% left");
+
+}
+Console.WriteLine("PASS: quota bars show what is left (0/partial/full/over/no reading, both source orientations, expected-left tick)");
 
 if (Environment.GetEnvironmentVariable("USAGE_CHECK_LIVE_URL") is { Length: > 0 } liveUrl)
 {

@@ -127,7 +127,8 @@ public partial class UsagePopup : Window
     private double? _claude2FableExpected;
     private double? _zai5hExpected, _zaiMoExpected;
 
-    // Per-bar state for target-aware rendering: used%, expected% (pace target), base color.
+    // Per-bar state for target-aware rendering: used% and expected used% (pace target) as usage-api reports
+    // them, base color. RenderTargetBar draws them as quota left (QuotaDisplay).
     private sealed class TargetBarState
     {
         public Grid Container = null!;
@@ -463,11 +464,14 @@ public partial class UsagePopup : Window
         var w = s.Container.Bounds.Width;
         if (w <= 0) return;
 
-        var used = Math.Clamp(s.Used, 0, 100);
-        s.Fill.Width = used / 100.0 * w;
-        s.Fill.Background = new SolidColorBrush(s.Exhausted ? ExhaustedColor : BlendOverColor(s.BaseColor, s.Expected, used));
+        // The fill is what is left; with nothing left only the grey track shows.
+        var left = QuotaDisplay.Left(s.Used);
+        s.Fill.Width = left / 100.0 * w;
+        s.Fill.IsVisible = left > 0;
+        s.Fill.Background = new SolidColorBrush(s.Exhausted ? ExhaustedColor : BlendOverColor(s.BaseColor, s.Expected, Math.Clamp(s.Used, 0, 100)));
+        ToolTip.SetTip(s.Container, QuotaDisplay.Tooltip(s.Used, s.Expected));
 
-        if (s.Expected is double exp && exp > 0 && exp < 100)
+        if (QuotaDisplay.TickLeft(s.Used, s.Expected) is double exp)
         {
             var x = exp / 100.0 * w;
             s.Tick.Margin = new Thickness(Math.Max(0, x - 1), 0, 0, 0);
@@ -479,12 +483,15 @@ public partial class UsagePopup : Window
         }
     }
 
+    // Compact bars, same rules as RenderTargetBar: the fill is what is left, the tick expected left.
     private static void RenderCompactBar(Border fill, Border tick, Color baseColor, double used, double? expected, double width, bool exhausted)
     {
-        var u = Math.Clamp(used, 0, 100);
-        fill.Width = u / 100.0 * width;
-        fill.Background = new SolidColorBrush(exhausted ? ExhaustedColor : BlendOverColor(baseColor, expected, u));
-        if (expected is double exp && exp > 0 && exp < 100)
+        var left = QuotaDisplay.Left(used);
+        fill.Width = left / 100.0 * width;
+        fill.IsVisible = left > 0;
+        fill.Background = new SolidColorBrush(exhausted ? ExhaustedColor : BlendOverColor(baseColor, expected, Math.Clamp(used, 0, 100)));
+        if (fill.Parent is Control track) ToolTip.SetTip(track, QuotaDisplay.Tooltip(used, expected));
+        if (QuotaDisplay.TickLeft(used, expected) is double exp)
         {
             var x = exp / 100.0 * width;
             tick.Margin = new Thickness(Math.Max(0, x - 1), 0, 0, 0);
@@ -496,7 +503,8 @@ public partial class UsagePopup : Window
         }
     }
 
-    // Blend the base color toward yellow then red as used grows past the target.
+    // Blend the base color toward yellow then red as usage runs ahead of the even pace
+    // (equivalently, as what is left falls below expected left). Takes used values.
     private static Color BlendOverColor(Color baseColor, double? expected, double used)
     {
         if (expected is not double exp || used <= exp) return baseColor;
@@ -1466,7 +1474,7 @@ public partial class UsagePopup : Window
 
         if (showSpark5h && c.SparkPrimary is { } sp)
         {
-            _codexSpark5hUsed = Math.Clamp(sp.UsedPercent, 0, 100);
+            _codexSpark5hUsed = sp.UsedPercent;
             _codexSpark5hExpected = sp.ExpectedPercent;
             _codexSpark5hReset = sp.ResetsAt;
             SetTargetBar(CodexSparkPrimaryBar, _codexSpark5hUsed.Value, _codexSpark5hExpected);
@@ -1480,7 +1488,7 @@ public partial class UsagePopup : Window
 
         if (showSpark7d && c.SparkSecondary is { } ss)
         {
-            _codexSpark7dUsed = Math.Clamp(ss.UsedPercent, 0, 100);
+            _codexSpark7dUsed = ss.UsedPercent;
             _codexSpark7dExpected = ss.ExpectedPercent;
             _codexSpark7dReset = ss.ResetsAt;
             SetTargetBar(CodexSparkSecondaryBar, _codexSpark7dUsed.Value, _codexSpark7dExpected);
@@ -1496,11 +1504,11 @@ public partial class UsagePopup : Window
         if (showSpark5h || showSpark7d)
         {
             var sparkPct = _codexSpark5hUsed.HasValue && _codexSpark7dUsed.HasValue
-                ? $"{_codexSpark5hUsed.Value:F0}% / {_codexSpark7dUsed.Value:F0}%"
+                ? $"{SparkLeft(_codexSpark5hUsed.Value)} / {SparkLeft(_codexSpark7dUsed.Value)}"
                 : _codexSpark5hUsed.HasValue
-                    ? $"{_codexSpark5hUsed.Value:F0}%"
-                    : $"{_codexSpark7dUsed!.Value:F0}%";
-            range += (range.Length > 0 ? " • " : "") + $"Spark: {sparkPct}";
+                    ? SparkLeft(_codexSpark5hUsed.Value)
+                    : SparkLeft(_codexSpark7dUsed!.Value);
+            range += (range.Length > 0 ? " • " : "") + $"Spark: {sparkPct} left";
         }
         CodexRangeText.Text = range;
     }
@@ -1514,17 +1522,17 @@ public partial class UsagePopup : Window
         if (c?.Secondary is { } week) yield return ("7d", week);
     }
 
-    // Header percentages: shortest and longest window ("5% / 40% used"), or the only one ("12% used").
+    // Header percentages left: shortest and longest window ("95% / 60% left"), or the only one ("88% left").
     private static void SetCodexHeaderText(TextBlock tb, CodexBlock c)
     {
-        var windows = CodexAccountWindows(c).Select(w => w.Window).ToList();
+        var windows = CodexAccountWindows(c).ToList();
         if (windows.Count >= 2)
-            SetTwoUsedExpectedInlines(tb, Math.Clamp(windows[0].UsedPercent, 0, 100), windows[0].ExpectedPercent,
-                Math.Clamp(windows[^1].UsedPercent, 0, 100), windows[^1].ExpectedPercent);
+            SetTwoUsedExpectedInlines(tb, windows[0].Window.UsedPercent, windows[0].Window.ExpectedPercent,
+                windows[^1].Window.UsedPercent, windows[^1].Window.ExpectedPercent, windows[0].Label, windows[^1].Label);
         else
         {
-            SetUsedExpectedInlines(tb, windows.Count == 1 ? Math.Clamp(windows[0].UsedPercent, 0, 100) : null, windows.FirstOrDefault()?.ExpectedPercent);
-            tb.Inlines!.Add(new Run(" used"));
+            SetUsedExpectedInlines(tb, windows.Count == 1 ? windows[0].Window.UsedPercent : null, windows.FirstOrDefault().Window?.ExpectedPercent);
+            if (windows.Count == 1) tb.Inlines!.Add(new Run(" left"));
         }
     }
 
@@ -1539,7 +1547,7 @@ public partial class UsagePopup : Window
         label.IsVisible = w != null;
         bar.IsVisible = w != null;
         if (w == null) return (null, null, null);
-        var used = Math.Clamp(w.UsedPercent, 0, 100);
+        var used = w.UsedPercent;
         SetTargetBar(bar, used, w.ExpectedPercent);
         return (used, w.ExpectedPercent, w.ResetsAt);
     }
@@ -1593,7 +1601,7 @@ public partial class UsagePopup : Window
 
         if (showSparkFiveHour && c.SparkPrimary is { } sparkFiveHour)
         {
-            _codex2SparkFiveHourUsed = Math.Clamp(sparkFiveHour.UsedPercent, 0, 100);
+            _codex2SparkFiveHourUsed = sparkFiveHour.UsedPercent;
             _codex2SparkFiveHourExpected = sparkFiveHour.ExpectedPercent;
             _codex2SparkFiveHourReset = sparkFiveHour.ResetsAt;
             SetTargetBar(Codex2SparkPrimaryBar, _codex2SparkFiveHourUsed.Value, _codex2SparkFiveHourExpected);
@@ -1607,7 +1615,7 @@ public partial class UsagePopup : Window
 
         if (showSparkSevenDay && c.SparkSecondary is { } sparkSevenDay)
         {
-            _codex2SparkSevenDayUsed = Math.Clamp(sparkSevenDay.UsedPercent, 0, 100);
+            _codex2SparkSevenDayUsed = sparkSevenDay.UsedPercent;
             _codex2SparkSevenDayExpected = sparkSevenDay.ExpectedPercent;
             _codex2SparkSevenDayReset = sparkSevenDay.ResetsAt;
             SetTargetBar(Codex2SparkSecondaryBar, _codex2SparkSevenDayUsed.Value, _codex2SparkSevenDayExpected);
@@ -1623,11 +1631,11 @@ public partial class UsagePopup : Window
         if (showSparkFiveHour || showSparkSevenDay)
         {
             var sparkPercent = _codex2SparkFiveHourUsed.HasValue && _codex2SparkSevenDayUsed.HasValue
-                ? $"{_codex2SparkFiveHourUsed.Value:F0}% / {_codex2SparkSevenDayUsed.Value:F0}%"
+                ? $"{SparkLeft(_codex2SparkFiveHourUsed.Value)} / {SparkLeft(_codex2SparkSevenDayUsed.Value)}"
                 : _codex2SparkFiveHourUsed.HasValue
-                    ? $"{_codex2SparkFiveHourUsed.Value:F0}%"
-                    : $"{_codex2SparkSevenDayUsed!.Value:F0}%";
-            range += (range.Length > 0 ? " • " : "") + $"Spark: {sparkPercent}";
+                    ? SparkLeft(_codex2SparkFiveHourUsed.Value)
+                    : SparkLeft(_codex2SparkSevenDayUsed!.Value);
+            range += (range.Length > 0 ? " • " : "") + $"Spark: {sparkPercent} left";
         }
         Codex2RangeText.Text = range;
     }
@@ -1641,11 +1649,14 @@ public partial class UsagePopup : Window
         SetTitleWithPlan(ClaudeTitleText, "Claude", c.SubscriptionType, c.Resets, claudeAccount);
         SetCompactEmail(ClaudeCompactEmail, claudeAccount);
         // Only some Claude accounts have a 5-hour limit; the 5h rows show just for those.
-        var fiveHour = c.FiveHour is { } fw ? Math.Clamp(fw.UsedPercent, 0, 100) : (double?)null;
+        var fiveHour = c.FiveHour is { } fw ? fw.UsedPercent : (double?)null;
         if (fiveHour.HasValue)
-            SetTwoUsedExpectedInlines(ClaudeCodeCreditsText, fiveHour.Value, c.FiveHour!.ExpectedPercent, c.SevenDay.UsedPercent, c.SevenDay.ExpectedPercent);
+            SetTwoUsedExpectedInlines(ClaudeCodeCreditsText, fiveHour.Value, c.FiveHour!.ExpectedPercent, c.SevenDay.UsedPercent, c.SevenDay.ExpectedPercent, "5h", "7d");
         else
+        {
             SetUsedExpectedInlines(ClaudeCodeCreditsText, c.SevenDay.UsedPercent, c.SevenDay.ExpectedPercent);
+            ClaudeCodeCreditsText.Inlines!.Add(new Run(" left"));
+        }
         _claude5hUsed = fiveHour;
         _claude7dUsed = c.SevenDay.UsedPercent;
         _claude5hExpected = c.FiveHour?.ExpectedPercent;
@@ -1663,7 +1674,7 @@ public partial class UsagePopup : Window
         ClaudeDesignBar.IsVisible = showDesign;
         if (showDesign && c.SevenDayDesign is { } d)
         {
-            _claudeDesignUsed = Math.Clamp(d.UsedPercent, 0, 100);
+            _claudeDesignUsed = d.UsedPercent;
             _claudeDesignExpected = d.ExpectedPercent;
             _claudeDesignReset = d.ResetsAt;
             SetTargetBar(ClaudeDesignBar, _claudeDesignUsed.Value, _claudeDesignExpected);
@@ -1680,7 +1691,7 @@ public partial class UsagePopup : Window
         ClaudeFableBar.IsVisible = showFable;
         if (showFable && c.SevenDayFable is { } f)
         {
-            _claudeFableUsed = Math.Clamp(f.UsedPercent, 0, 100);
+            _claudeFableUsed = f.UsedPercent;
             _claudeFableExpected = f.ExpectedPercent;
             _claudeFableReset = f.ResetsAt;
             SetTargetBar(ClaudeFableBar, _claudeFableUsed.Value, _claudeFableExpected);
@@ -1700,9 +1711,9 @@ public partial class UsagePopup : Window
         var range = (c.FiveHour != null ? $"5h: in {FormatResetCountdown(c.FiveHour.ResetsAt)} • " : "")
             + $"7d: {FormatResetDate(c.SevenDay.ResetsAt)}";
         if (_claudeDesignUsed.HasValue)
-            range += $" • Des: {_claudeDesignUsed.Value:F0}%";
+            range += $" • Des: {QuotaDisplay.Percent(QuotaDisplay.Left(_claudeDesignUsed.Value))} left";
         if (_claudeFableUsed.HasValue)
-            range += $" • Fab: {_claudeFableUsed.Value:F0}%";
+            range += $" • Fab: {QuotaDisplay.Percent(QuotaDisplay.Left(_claudeFableUsed.Value))} left";
         ClaudeCodeRangeText.Text = range;
     }
 
@@ -1738,11 +1749,14 @@ public partial class UsagePopup : Window
             ClaudeCode2PrimaryBar.IsVisible = false;
             return;
         }
-        var fiveHour = c!.FiveHour is { } fw ? Math.Clamp(fw.UsedPercent, 0, 100) : (double?)null;
+        var fiveHour = c!.FiveHour is { } fw ? fw.UsedPercent : (double?)null;
         if (fiveHour.HasValue)
-            SetTwoUsedExpectedInlines(ClaudeCode2CreditsText, fiveHour.Value, c.FiveHour!.ExpectedPercent, c.SevenDay.UsedPercent, c.SevenDay.ExpectedPercent);
+            SetTwoUsedExpectedInlines(ClaudeCode2CreditsText, fiveHour.Value, c.FiveHour!.ExpectedPercent, c.SevenDay.UsedPercent, c.SevenDay.ExpectedPercent, "5h", "7d");
         else
+        {
             SetUsedExpectedInlines(ClaudeCode2CreditsText, c.SevenDay.UsedPercent, c.SevenDay.ExpectedPercent);
+            ClaudeCode2CreditsText.Inlines!.Add(new Run(" left"));
+        }
         _claude2FiveHourUsed = fiveHour;
         _claude2SevenDayUsed = c.SevenDay.UsedPercent;
         _claude2FiveHourExpected = c.FiveHour?.ExpectedPercent;
@@ -1760,7 +1774,7 @@ public partial class UsagePopup : Window
         ClaudeDesign2Bar.IsVisible = showDesign;
         if (showDesign && c.SevenDayDesign is { } d)
         {
-            _claude2DesignUsed = Math.Clamp(d.UsedPercent, 0, 100);
+            _claude2DesignUsed = d.UsedPercent;
             _claude2DesignExpected = d.ExpectedPercent;
             _claude2DesignReset = d.ResetsAt;
             SetTargetBar(ClaudeDesign2Bar, _claude2DesignUsed.Value, _claude2DesignExpected);
@@ -1777,7 +1791,7 @@ public partial class UsagePopup : Window
         ClaudeFable2Bar.IsVisible = showFable;
         if (showFable && c.SevenDayFable is { } f)
         {
-            _claude2FableUsed = Math.Clamp(f.UsedPercent, 0, 100);
+            _claude2FableUsed = f.UsedPercent;
             _claude2FableExpected = f.ExpectedPercent;
             _claude2FableReset = f.ResetsAt;
             SetTargetBar(ClaudeFable2Bar, _claude2FableUsed.Value, _claude2FableExpected);
@@ -1797,9 +1811,9 @@ public partial class UsagePopup : Window
         var range = (c.FiveHour != null ? $"5h: in {FormatResetCountdown(c.FiveHour.ResetsAt)} • " : "")
             + $"7d: {FormatResetDate(c.SevenDay.ResetsAt)}";
         if (_claude2DesignUsed.HasValue)
-            range += $" • Des: {_claude2DesignUsed.Value:F0}%";
+            range += $" • Des: {QuotaDisplay.Percent(QuotaDisplay.Left(_claude2DesignUsed.Value))} left";
         if (_claude2FableUsed.HasValue)
-            range += $" • Fab: {_claude2FableUsed.Value:F0}%";
+            range += $" • Fab: {QuotaDisplay.Percent(QuotaDisplay.Left(_claude2FableUsed.Value))} left";
         ClaudeCode2RangeText.Text = range;
     }
 
@@ -1843,21 +1857,27 @@ public partial class UsagePopup : Window
         bool zaiAnyHeader = false;
         if (_zai5hPercent.HasValue)
         {
-            ZaiCreditsText.Inlines.Add(new Run($"5h {_zai5hPercent.Value:F0}%"));
-            if (_zai5hExpected.HasValue)
-                ZaiCreditsText.Inlines.Add(ExpectedRun($" {_zai5hExpected.Value:F0}%", ZaiCreditsText.FontSize, _zai5hPercent.Value, _zai5hExpected));
+            ZaiCreditsText.Inlines.Add(new Run("5h "));
+            AddLeftRuns(ZaiCreditsText, _zai5hPercent.Value, _zai5hExpected, "");
             zaiAnyHeader = true;
         }
         if (_zaiMoPercent.HasValue)
         {
             if (zaiAnyHeader) ZaiCreditsText.Inlines.Add(new Run(" • "));
-            ZaiCreditsText.Inlines.Add(new Run($"Requests {_zaiMoPercent.Value:F0}%"));
-            if (_zaiMoExpected.HasValue)
-                ZaiCreditsText.Inlines.Add(ExpectedRun($" {_zaiMoExpected.Value:F0}%", ZaiCreditsText.FontSize, _zaiMoPercent.Value, _zaiMoExpected));
+            ZaiCreditsText.Inlines.Add(new Run("Requests "));
+            AddLeftRuns(ZaiCreditsText, _zaiMoPercent.Value, _zaiMoExpected, "");
             zaiAnyHeader = true;
         }
         if (!zaiAnyHeader) ZaiCreditsText.Inlines.Add(new Run("Connected"));
-        else ZaiCreditsText.Inlines.Add(new Run(" used"));
+        else
+        {
+            ZaiCreditsText.Inlines.Add(new Run(" left"));
+            ToolTip.SetTip(ZaiCreditsText, string.Join("\n", new[]
+            {
+                _zai5hPercent is { } z5 ? "5h: " + QuotaDisplay.Tooltip(z5, _zai5hExpected) : null,
+                _zaiMoPercent is { } zm ? "Requests: " + QuotaDisplay.Tooltip(zm, _zaiMoExpected) : null,
+            }.Where(t => t != null)));
+        }
 
         var resetParts = new List<string>();
         if (_zai5hReset.HasValue) resetParts.Add($"5h: in {FormatResetCountdown(_zai5hReset)}");
@@ -2197,19 +2217,6 @@ public partial class UsagePopup : Window
         var tip = string.Join("\n", resets.Where(r => r.At.HasValue)
             .Select(r => $"{r.Label}: {FormatCentralTime(r.At)}"));
         ToolTip.SetTip(text, tip.Length > 0 ? tip : null);
-    }
-
-    private static string FormatUsedExpected(double? used, double? expected)
-    {
-        if (!used.HasValue) return "—";
-        return expected.HasValue
-            ? $"{used.Value:F0}% {expected.Value:F0}%"
-            : $"{used.Value:F0}%";
-    }
-
-    private static string FormatExpectedShort(double? expected)
-    {
-        return expected.HasValue ? $"{expected.Value:F0}%" : "—";
     }
 
     private static Color ExpectedTint(double used, double? expected)
@@ -2666,32 +2673,50 @@ public partial class UsagePopup : Window
             .Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
     }
 
+    // Percent left, then expected left in the pace tint ("43% 57%"); over the limit reads "0% over".
+    // Takes used values as usage-api reports them; QuotaDisplay converts. The tooltip spells it out.
     private static void SetUsedExpectedInlines(TextBlock tb, double? used, double? expected)
     {
         tb.Inlines!.Clear();
         if (!used.HasValue)
         {
             tb.Inlines.Add(new Run("—"));
+            ToolTip.SetTip(tb, "No reading for this window");
             return;
         }
-        tb.Inlines.Add(new Run($"{used.Value:F0}%"));
-        if (expected.HasValue)
+        AddLeftRuns(tb, used.Value, expected, "");
+        ToolTip.SetTip(tb, QuotaDisplay.Tooltip(used.Value, expected));
+    }
+
+    // Two windows, e.g. Claude "70% (80%) / 40% (55%) left": each percent left with its expected left.
+    private static void SetTwoUsedExpectedInlines(TextBlock tb, double a, double? aExp, double b, double? bExp,
+        string aLabel = "", string bLabel = "")
+    {
+        tb.Inlines!.Clear();
+        AddLeftRuns(tb, a, aExp, "()");
+        tb.Inlines.Add(new Run(" / "));
+        AddLeftRuns(tb, b, bExp, "()");
+        tb.Inlines.Add(new Run(" left"));
+        ToolTip.SetTip(tb, $"{aLabel}{(aLabel.Length > 0 ? ": " : "")}{QuotaDisplay.Tooltip(a, aExp)}\n" +
+            $"{bLabel}{(bLabel.Length > 0 ? ": " : "")}{QuotaDisplay.Tooltip(b, bExp)}");
+    }
+
+    private static readonly Color OverLimitColor = Color.FromRgb(0xEF, 0x9A, 0x9A);
+
+    // brackets "()" wraps the expected value, "" leaves it bare. No expected value once nothing is left.
+    private static void AddLeftRuns(TextBlock tb, double used, double? expected, string brackets)
+    {
+        tb.Inlines!.Add(new Run(QuotaDisplay.Percent(QuotaDisplay.Left(used))));
+        if (QuotaDisplay.Over(used))
+            tb.Inlines.Add(new Run(" over") { Foreground = new SolidColorBrush(OverLimitColor), FontSize = Math.Max(6, tb.FontSize - 2) });
+        else if (!QuotaDisplay.Empty(used) && QuotaDisplay.ExpectedLeft(expected) is double e)
         {
-            tb.Inlines.Add(ExpectedRun($" {expected.Value:F0}%", tb.FontSize, used.Value, expected));
+            var text = QuotaDisplay.Percent(e);
+            tb.Inlines.Add(ExpectedRun(brackets.Length == 2 ? $" {brackets[0]}{text}{brackets[1]}" : $" {text}", tb.FontSize, used, expected));
         }
     }
 
-    private static void SetTwoUsedExpectedInlines(TextBlock tb, double a, double? aExp, double b, double? bExp)
-    {
-        tb.Inlines!.Clear();
-        tb.Inlines.Add(new Run($"{a:F0}%"));
-        if (aExp.HasValue)
-            tb.Inlines.Add(ExpectedRun($" ({aExp.Value:F0}%)", tb.FontSize, a, aExp));
-        tb.Inlines.Add(new Run($" / {b:F0}%"));
-        if (bExp.HasValue)
-            tb.Inlines.Add(ExpectedRun($" ({bExp.Value:F0}%)", tb.FontSize, b, bExp));
-        tb.Inlines.Add(new Run(" used"));
-    }
+    private static string SparkLeft(double used) => QuotaDisplay.Percent(QuotaDisplay.Left(used));
 
     private static string FormatResetCountdown(DateTimeOffset? resetAt)
     {

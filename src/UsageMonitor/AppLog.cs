@@ -3,11 +3,7 @@ namespace UsageMonitor;
 public static class AppLog
 {
     private static readonly object Sync = new();
-    private static readonly string LogFilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "UsageMonitor",
-        "usage.log"
-    );
+    private static readonly string LogFilePath = Path.Combine(Config.GetConfigDirectory(), "usage.log");
 
     public static void WriteLine(string message)
     {

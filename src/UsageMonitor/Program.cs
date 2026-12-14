@@ -29,8 +29,7 @@ class Program
         {
             try
             {
-                var dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UsageMonitor");
+                var dir = Config.GetConfigDirectory();
                 Directory.CreateDirectory(dir);
                 // Exclusive open (FileShare.None) acts as a cross-process lock on both
                 // macOS and Windows; a second instance throws here and exits quietly.
