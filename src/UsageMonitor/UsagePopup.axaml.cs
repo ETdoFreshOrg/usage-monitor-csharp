@@ -464,14 +464,13 @@ public partial class UsagePopup : Window
         var w = s.Container.Bounds.Width;
         if (w <= 0) return;
 
-        // The fill is what is left; with nothing left only the grey track shows.
         var left = QuotaDisplay.Left(s.Used);
         s.Fill.Width = left / 100.0 * w;
         s.Fill.IsVisible = left > 0;
         s.Fill.Background = new SolidColorBrush(s.Exhausted ? ExhaustedColor : BlendOverColor(s.BaseColor, s.Expected, Math.Clamp(s.Used, 0, 100)));
         ToolTip.SetTip(s.Container, QuotaDisplay.Tooltip(s.Used, s.Expected));
 
-        if (QuotaDisplay.TickLeft(s.Used, s.Expected) is double exp)
+        if (QuotaDisplay.TickLeft(s.Expected) is double exp)
         {
             var x = exp / 100.0 * w;
             s.Tick.Margin = new Thickness(Math.Max(0, x - 1), 0, 0, 0);
@@ -491,7 +490,7 @@ public partial class UsagePopup : Window
         fill.IsVisible = left > 0;
         fill.Background = new SolidColorBrush(exhausted ? ExhaustedColor : BlendOverColor(baseColor, expected, Math.Clamp(used, 0, 100)));
         if (fill.Parent is Control track) ToolTip.SetTip(track, QuotaDisplay.Tooltip(used, expected));
-        if (QuotaDisplay.TickLeft(used, expected) is double exp)
+        if (QuotaDisplay.TickLeft(expected) is double exp)
         {
             var x = exp / 100.0 * width;
             tick.Margin = new Thickness(Math.Max(0, x - 1), 0, 0, 0);

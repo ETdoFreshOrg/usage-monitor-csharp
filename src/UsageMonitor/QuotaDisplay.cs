@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace UsageMonitor;
 
-// Quota bars and percentages show what is LEFT: a full bar at 100%, draining to an all-grey track
+// Quota bars and percentages show what is LEFT: a full bar at 100%, draining to an empty track
 // at 0%. usage-api's windows carry the share used (UsageApiService turns Antigravity's
 // remaining_percent into used) and the pace target as expected *used*. This is the one place that
 // converts them; the popup keeps used values for its "is it full" checks and passes them here to draw.
@@ -18,10 +18,9 @@ internal static class QuotaDisplay
 
     public static bool Empty(double used) => Left(used) <= 0;
 
-    // The pace tick marks expected left on the same axis as the fill. It is hidden once nothing is left
-    // (the track is all grey) and at the ends of the track, where it would only look like a border.
-    public static double? TickLeft(double used, double? expectedUsed) =>
-        !Empty(used) && ExpectedLeft(expectedUsed) is double e && e > 0 && e < 100 ? e : null;
+    // Pace is independent of the remaining fill. Skip endpoints that would look like borders.
+    public static double? TickLeft(double? expectedUsed) =>
+        ExpectedLeft(expectedUsed) is double e && e > 0 && e < 100 ? e : null;
 
     public static string Percent(double value) => value.ToString("0", CultureInfo.InvariantCulture) + "%";
 

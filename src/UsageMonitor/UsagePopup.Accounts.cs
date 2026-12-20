@@ -394,12 +394,11 @@ public partial class UsagePopup
         row.Children.Add(new TextBlock { Text = label, FontSize = 9, Foreground = new SolidColorBrush(color), VerticalAlignment = VerticalAlignment.Center });
         var bar = new Grid { Width = 62, Height = 4, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
         bar.Children.Add(new Border { Background = Brush.Parse("#333333"), CornerRadius = new CornerRadius(2) });
-        // Fill = quota left; with nothing left only the grey track shows (QuotaDisplay).
         var left = QuotaDisplay.Left(window.UsedPercent);
         if (left > 0)
             bar.Children.Add(new Border { Background = new SolidColorBrush(color), Width = 62 * left / 100,
                 HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2) });
-        if (QuotaDisplay.TickLeft(window.UsedPercent, window.ExpectedPercent) is { } expectedLeft)
+        if (QuotaDisplay.TickLeft(window.ExpectedPercent) is { } expectedLeft)
             bar.Children.Add(new Border { Background = Brushes.White, Width = 2, HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(60 * expectedLeft / 100, 0, 0, 0) });
         ToolTip.SetTip(bar, QuotaDisplay.Tooltip(window.UsedPercent, window.ExpectedPercent));

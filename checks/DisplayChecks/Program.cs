@@ -608,11 +608,14 @@ Console.WriteLine("PASS: Antigravity white tick and slack hover in full and comp
     Check(Tick(partBar) is { } t2 && Math.Abs(t2.Margin.Left - 36) < 0.001, "Expected-left tick not at 60%");
 
     var (emptyBar, emptyPct) = Row(100, 60);
-    Check(FillWidth(emptyBar) == 0 && Tick(emptyBar) == null && emptyBar.Children.Count == 1, "0% left must be the grey track alone");
+    Check(FillWidth(emptyBar) == 0 && Tick(emptyBar) is { IsVisible: true } emptyTick
+        && Math.Abs(emptyTick.Margin.Left - 24) < 0.001, "0% left should keep the 40% pace tick without fill");
+    foreach (var expected in new double?[] { null, double.NaN, 0, 100 })
+        Check(Tick(Row(100, expected).Bar) == null, "Missing, invalid or endpoint pace should have no tick");
     Check(emptyPct.Inlines!.Text == "0%", $"Empty text wrong: {emptyPct.Inlines.Text}");
 
     var (overBar, overPct) = Row(112.5, 60);
-    Check(FillWidth(overBar) == 0 && Tick(overBar) == null, "Over-limit bar not empty");
+    Check(FillWidth(overBar) == 0 && Tick(overBar) is { IsVisible: true }, "Over-limit bar should keep the pace tick without fill");
     Check(overPct.Inlines!.Text == "0% over", $"Over-limit text wrong: {overPct.Inlines.Text}");
     Check((string?)ToolTip.GetTip(overBar) == "0% left: over the limit (112.5% used)", "Over-limit tooltip wrong");
 
